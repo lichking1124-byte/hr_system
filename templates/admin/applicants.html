@@ -95,6 +95,23 @@
     cursor: pointer; font-size: 13px; font-weight: 600; color: var(--plum);
     padding: 4px 0; user-select: none;
 }
+
+.dest-bar {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px;
+    padding: 12px 16px; margin: 0 0 14px; border: 1px solid #e3d9cc; border-radius: 8px; background: #fffdf9;
+    font-size: 14px; color: #4b4039;
+}
+.dest-bar .label { font-weight: 700; color: var(--plum); }
+.dest-switch { display: inline-flex; border: 1px solid #d9c27a; border-radius: 999px; overflow: hidden; background: #fff; }
+.dest-btn {
+    padding: 7px 16px; border: 0; background: transparent; color: #73550e;
+    font: 600 13px var(--font-body); cursor: pointer;
+}
+.dest-btn[aria-pressed="true"] { background: var(--plum); color: #fff; }
+.dest-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.dest-note { font-size: 13px; color: #7a6d66; }
+.dest-note a { color: var(--plum); font-weight: 600; }
+.btn.is-saving { opacity: 0.65; pointer-events: none; }
 {% endblock %}
 
 {% block content %}
@@ -109,6 +126,25 @@
     HR settles the Under review cases and makes the final decision.
 </p>
 
+{% if drive_link %}
+<div class="alert alert-success">Saved in Google Drive. <a href="{{ drive_link }}" target="_blank" rel="noopener" style="color:inherit; font-weight:700;">Open the folder</a></div>
+{% endif %}
+
+<div class="dest-bar">
+    <span class="label">Save downloads to:</span>
+    <span class="dest-switch" role="group" aria-label="Where downloads are saved">
+        <button type="button" class="dest-btn" data-dest="computer" aria-pressed="true">This computer</button>
+        <button type="button" class="dest-btn" data-dest="drive" aria-pressed="false" {% if not drive_ready %}disabled{% endif %}>Google Drive</button>
+    </span>
+    {% if drive_ready %}
+    <span class="dest-note">Folder: <strong>{{ drive_folder.name }}</strong></span>
+    {% elif session.get('role') == 'hrmo' %}
+    <span class="dest-note">Google Drive is not set up yet. <a href="/admin/drive">Set it up</a></span>
+    {% else %}
+    <span class="dest-note">Google Drive is not set up yet. Ask the HRMO administrator.</span>
+    {% endif %}
+</div>
+
 <div style="display:flex; gap:10px; margin-bottom:20px; flex-wrap:wrap;">
     {% if session.get('role') == 'hrmo' %}
     <a href="/admin/job/{{ job.id }}/screen" class="btn btn-primary">
@@ -119,20 +155,20 @@
         🔄 Re-screen All
     </a>
     {% endif %}
-    <a href="/admin/job/{{ job.id }}/download/applicants" class="btn btn-gold"
+    <a href="/admin/job/{{ job.id }}/download/applicants" data-download class="btn btn-gold"
        title="Excel list of every applicant for this position, including those not screened yet">
         📋 Generate List of All Applicants
     </a>
-    <a href="/admin/job/{{ job.id }}/download/qualified" class="btn btn-gold">
+    <a href="/admin/job/{{ job.id }}/download/qualified" data-download class="btn btn-gold">
         ⬇ Qualified List
     </a>
-    <a href="/admin/job/{{ job.id }}/download/all" class="btn btn-warning">
+    <a href="/admin/job/{{ job.id }}/download/all" data-download class="btn btn-warning">
         ⬇ All Results
     </a>
-    <a href="/admin/job/{{ job.id }}/download/all-documents" class="btn btn-success">
+    <a href="/admin/job/{{ job.id }}/download/all-documents" data-download class="btn btn-success">
         📦 All Documents (ZIP)
     </a>
-    <a href="/admin/download/applicants-by-position" class="btn btn-warning"
+    <a href="/admin/download/applicants-by-position?from={{ job.id }}" data-download class="btn btn-warning"
        title="One Excel file with a sheet for each open position">
         📋 Applicants of All Open Positions
     </a>
@@ -237,7 +273,7 @@
                    class="btn btn-primary btn-sm">
                     👁 Review
                 </a>
-                <a href="/admin/job/{{ job.id }}/download/documents/{{ a.id }}"
+                <a href="/admin/job/{{ job.id }}/download/documents/{{ a.id }}" data-download
                    class="btn btn-success btn-sm">
                     📥 Docs
                 </a>
@@ -304,6 +340,44 @@
     var start = (location.hash || '').replace('#', '');
     if (!start) { try { start = sessionStorage.getItem(key) || 'all'; } catch (e) { start = 'all'; } }
     show(start);
+})();
+
+/* ── where downloads go: this computer or Google Drive ── */
+(function () {
+    var key = 'downloadDest';
+    var buttons = document.querySelectorAll('.dest-btn');
+    var driveBtn = document.querySelector('.dest-btn[data-dest="drive"]');
+    function current() {
+        var v = 'computer';
+        try { v = localStorage.getItem(key) || 'computer'; } catch (e) {}
+        return (v === 'drive' && driveBtn && !driveBtn.disabled) ? 'drive' : 'computer';
+    }
+    function paint() {
+        var c = current();
+        for (var i = 0; i < buttons.length; i++) {
+            buttons[i].setAttribute('aria-pressed', buttons[i].getAttribute('data-dest') === c ? 'true' : 'false');
+        }
+    }
+    for (var i = 0; i < buttons.length; i++) {
+        buttons[i].addEventListener('click', function () {
+            try { localStorage.setItem(key, this.getAttribute('data-dest')); } catch (e) {}
+            paint();
+        });
+    }
+    var links = document.querySelectorAll('a[data-download]');
+    for (var j = 0; j < links.length; j++) {
+        links[j].addEventListener('click', function (e) {
+            if (current() !== 'drive') { return; }
+            e.preventDefault();
+            var url = this.getAttribute('href');
+            window.location.href = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'dest=drive';
+            this.classList.add('is-saving');
+            this.setAttribute('aria-busy', 'true');
+            if (!this.getAttribute('data-label')) { this.setAttribute('data-label', this.textContent); }
+            this.textContent = 'Saving to Google Drive…';
+        });
+    }
+    paint();
 })();
 </script>
 {% endblock %}

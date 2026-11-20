@@ -23,6 +23,7 @@
         {% if href == '/admin/logout' and in_admin and role == 'hrmo' %}
         <a href="/admin/users" class="{% if request.path == '/admin/users' %}active{% endif %}">Users</a>
         <a href="/admin/audit" class="{% if request.path == '/admin/audit' %}active{% endif %}">Audit Log</a>
+        <a href="/admin/drive" class="{% if request.path == '/admin/drive' %}active{% endif %}">Google Drive</a>
         {% endif %}
         {% if not (in_admin and role != 'hrmo' and href in hrmo_only_links) %}
         <a href="{{ href }}" class="{% if request.path == href %}active{% endif %}">{{ label }}</a>

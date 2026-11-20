@@ -194,6 +194,14 @@ def init_db():
         )
     ''')
 
+    # Small key/value settings (for example the office Google Drive folder).
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT
+        )
+    ''')
+
     migrate_admin_accounts(cursor)
     conn.commit()
     conn.close()

@@ -250,10 +250,10 @@
 
     <div class="container">
         {% block flashes %}
-        {% with messages = get_flashed_messages() %}
+        {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
-                {% for message in messages %}
-                <div class="alert alert-success">{{ message }}</div>
+                {% for category, message in messages %}
+                <div class="alert {{ 'alert-danger' if category == 'error' else 'alert-success' }}">{{ message }}</div>
                 {% endfor %}
             {% endif %}
         {% endwith %}
