@@ -111,7 +111,17 @@
 .dest-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .dest-note { font-size: 13px; color: #7a6d66; }
 .dest-note a { color: var(--plum); font-weight: 600; }
-.btn.is-saving { opacity: 0.65; pointer-events: none; }
+.drive-panel {
+    margin: 0 0 16px; padding: 16px 18px; border: 1px solid #d9c27a; border-left: 4px solid var(--gold);
+    border-radius: 8px; background: #fffbea; color: #4b4039; font-size: 14px;
+}
+.drive-panel.is-error { border-color: #e6beba; border-left-color: #a63833; background: #fdf1f0; }
+.drive-panel[hidden], .drive-panel [hidden] { display: none !important; }   /* .btn would otherwise show hidden buttons */
+.drive-title { font-weight: 700; color: var(--plum); margin-bottom: 8px; }
+.drive-bar { height: 8px; background: #efe2aa; border-radius: 999px; overflow: hidden; margin: 6px 0 10px; }
+.drive-bar > div { height: 100%; width: 0; background: var(--plum); transition: width 0.2s; }
+.drive-msg { line-height: 1.5; word-break: break-word; }
+.drive-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 {% endblock %}
 
 {% block content %}
@@ -126,23 +136,31 @@
     HR settles the Under review cases and makes the final decision.
 </p>
 
-{% if drive_link %}
-<div class="alert alert-success">Saved in Google Drive. <a href="{{ drive_link }}" target="_blank" rel="noopener" style="color:inherit; font-weight:700;">Open the folder</a></div>
-{% endif %}
-
-<div class="dest-bar">
+<div class="dest-bar" id="dest-bar" data-client-id="{{ google_client_id }}" data-folder-id="{{ drive_folder.id }}"
+     data-position-folder="{{ position_folder }}" data-job-id="{{ job.id }}">
     <span class="label">Save downloads to:</span>
     <span class="dest-switch" role="group" aria-label="Where downloads are saved">
         <button type="button" class="dest-btn" data-dest="computer" aria-pressed="true">This computer</button>
         <button type="button" class="dest-btn" data-dest="drive" aria-pressed="false" {% if not drive_ready %}disabled{% endif %}>Google Drive</button>
     </span>
     {% if drive_ready %}
-    <span class="dest-note">Folder: <strong>{{ drive_folder.name }}</strong></span>
+    <span class="dest-note">Folder: <strong>{{ drive_folder.name }}</strong>. You will be asked to sign in to Google when you save.</span>
     {% elif session.get('role') == 'hrmo' %}
     <span class="dest-note">Google Drive is not set up yet. <a href="/admin/drive">Set it up</a></span>
     {% else %}
     <span class="dest-note">Google Drive is not set up yet. Ask the HRMO administrator.</span>
     {% endif %}
+</div>
+
+<div class="drive-panel" id="drive-panel" hidden role="status" aria-live="polite">
+    <div class="drive-title" id="drive-title">Saving to Google Drive…</div>
+    <div class="drive-bar" id="drive-bar-wrap" hidden><div id="drive-bar"></div></div>
+    <div class="drive-msg" id="drive-msg"></div>
+    <div class="drive-actions">
+        <a id="drive-open" href="#" target="_blank" rel="noopener" class="btn btn-gold btn-sm" hidden>Open the folder in Google Drive</a>
+        <button type="button" id="drive-cancel" class="btn btn-warning btn-sm">Stop</button>
+        <button type="button" id="drive-close" class="btn btn-primary btn-sm" hidden>Close</button>
+    </div>
 </div>
 
 <div style="display:flex; gap:10px; margin-bottom:20px; flex-wrap:wrap;">
@@ -155,20 +173,20 @@
         🔄 Re-screen All
     </a>
     {% endif %}
-    <a href="/admin/job/{{ job.id }}/download/applicants" data-download class="btn btn-gold"
+    <a href="/admin/job/{{ job.id }}/download/applicants" data-download data-kind="excel" data-position="1" data-filename="applicants_{{ job.title|replace(' ', '_') }}.xlsx" class="btn btn-gold"
        title="Excel list of every applicant for this position, including those not screened yet">
         📋 Generate List of All Applicants
     </a>
-    <a href="/admin/job/{{ job.id }}/download/qualified" data-download class="btn btn-gold">
+    <a href="/admin/job/{{ job.id }}/download/qualified" data-download data-kind="excel" data-position="1" data-filename="qualified_applicants.xlsx" class="btn btn-gold">
         ⬇ Qualified List
     </a>
-    <a href="/admin/job/{{ job.id }}/download/all" data-download class="btn btn-warning">
+    <a href="/admin/job/{{ job.id }}/download/all" data-download data-kind="excel" data-position="1" data-filename="all_applicants.xlsx" class="btn btn-warning">
         ⬇ All Results
     </a>
-    <a href="/admin/job/{{ job.id }}/download/all-documents" data-download class="btn btn-success">
+    <a href="/admin/job/{{ job.id }}/download/all-documents" data-download data-kind="documents" data-manifest="/admin/job/{{ job.id }}/drive-manifest" class="btn btn-success">
         📦 All Documents (ZIP)
     </a>
-    <a href="/admin/download/applicants-by-position?from={{ job.id }}" data-download class="btn btn-warning"
+    <a href="/admin/download/applicants-by-position" data-download data-kind="excel" data-filename="applicants_all_open_positions.xlsx" class="btn btn-warning"
        title="One Excel file with a sheet for each open position">
         📋 Applicants of All Open Positions
     </a>
@@ -273,8 +291,8 @@
                    class="btn btn-primary btn-sm">
                     👁 Review
                 </a>
-                <a href="/admin/job/{{ job.id }}/download/documents/{{ a.id }}" data-download
-                   class="btn btn-success btn-sm">
+                <a href="/admin/job/{{ job.id }}/download/documents/{{ a.id }}" data-download data-kind="documents"
+                   data-manifest="/admin/job/{{ job.id }}/drive-manifest?applicant={{ a.id }}" class="btn btn-success btn-sm">
                     📥 Docs
                 </a>
                 {% if a.is_screened and session.get('role') == 'hrmo' %}
@@ -308,6 +326,7 @@
     </div>
 {% endif %}
 
+<script src="/static/drive_save.js"></script>
 <script>
 (function () {
     var key = 'applicantsTab:{{ job.id }}';
@@ -345,8 +364,24 @@
 /* ── where downloads go: this computer or Google Drive ── */
 (function () {
     var key = 'downloadDest';
+    var bar = document.getElementById('dest-bar');
     var buttons = document.querySelectorAll('.dest-btn');
     var driveBtn = document.querySelector('.dest-btn[data-dest="drive"]');
+    var panel = document.getElementById('drive-panel');
+    var titleEl = document.getElementById('drive-title');
+    var msgEl = document.getElementById('drive-msg');
+    var barWrap = document.getElementById('drive-bar-wrap');
+    var barFill = document.getElementById('drive-bar');
+    var openLink = document.getElementById('drive-open');
+    var cancelBtn = document.getElementById('drive-cancel');
+    var closeBtn = document.getElementById('drive-close');
+    var running = false, cancelled = false;
+
+    if (window.DriveSave && bar && driveBtn && !driveBtn.disabled) {
+        DriveSave.configure({ clientId: bar.getAttribute('data-client-id'), folderId: bar.getAttribute('data-folder-id') });
+        DriveSave.preload();
+    }
+
     function current() {
         var v = 'computer';
         try { v = localStorage.getItem(key) || 'computer'; } catch (e) {}
@@ -364,19 +399,79 @@
             paint();
         });
     }
+
+    function show(title, message, opts) {
+        opts = opts || {};
+        panel.hidden = false;
+        panel.className = 'drive-panel' + (opts.error ? ' is-error' : '');
+        titleEl.textContent = title;
+        msgEl.textContent = message || '';
+        barWrap.hidden = !opts.bar;
+        cancelBtn.hidden = !opts.running;
+        closeBtn.hidden = !!opts.running;
+        openLink.hidden = !opts.link;
+        if (opts.link) { openLink.href = opts.link; }
+    }
+    function setBar(done, total) { barFill.style.width = (total ? Math.round(100 * done / total) : 0) + '%'; }
+    function report(data) {
+        try {
+            fetch('/admin/drive/log', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data) });
+        } catch (e) {}
+    }
+
+    function run(a) {
+        if (running) { return; }
+        running = true; cancelled = false; setBar(0, 0);
+        var kind = a.getAttribute('data-kind');
+        var jobId = bar.getAttribute('data-job-id');
+        show('Saving to Google Drive…', 'Keep this page open until it finishes.', { running: true, bar: kind === 'documents' });
+        var work;
+        if (kind === 'documents') {
+            work = DriveSave.saveDocuments({
+                manifestUrl: a.getAttribute('data-manifest'),
+                onStatus: function (t) { msgEl.textContent = t; },
+                onProgress: setBar,
+                isCancelled: function () { return cancelled; }
+            });
+        } else {
+            work = DriveSave.saveExcel({
+                url: a.getAttribute('href'), filename: a.getAttribute('data-filename'),
+                positionFolder: a.hasAttribute('data-position') ? bar.getAttribute('data-position-folder') : '',
+                onStatus: function (t) { msgEl.textContent = t; }
+            });
+        }
+        work.then(function (r) {
+            running = false;
+            if (r.what === 'excel') {
+                show('Saved to Google Drive', r.name, { link: r.link });
+                report({ what: 'excel', job_id: a.hasAttribute('data-position') ? jobId : '', filename: r.name });
+            } else {
+                var c = r.counts, parts = [];
+                if (!c.total) { parts.push('There were no documents to save.'); }
+                if (c.saved) { parts.push('Saved ' + c.saved + ' file(s)' + (c.skipped ? ' (' + c.skipped + ' were already there)' : '') + '.'); }
+                else if (c.skipped && !c.failed) { parts.push('Everything was already in Google Drive.'); }
+                if (c.failed) { parts.push(c.failed + ' file(s) could not be read and were skipped.'); }
+                if (c.stopped) { parts.push('You stopped it early. Click the button again to continue; files already saved are skipped.'); }
+                show(c.failed ? 'Saved, with some problems' : 'Saved to Google Drive', parts.join(' '), { link: r.folderLink, error: !!c.failed && !c.saved });
+                report({ what: 'documents', job_id: jobId, saved: c.saved, skipped: c.skipped, failed: c.failed });
+            }
+        }).catch(function (err) {
+            running = false;
+            show('Could not save to Google Drive', (err && err.message) || 'Something went wrong. Please try again.', { error: true });
+        });
+    }
+
     var links = document.querySelectorAll('a[data-download]');
     for (var j = 0; j < links.length; j++) {
         links[j].addEventListener('click', function (e) {
-            if (current() !== 'drive') { return; }
+            if (current() !== 'drive') { return; }          // normal download to the computer
             e.preventDefault();
-            var url = this.getAttribute('href');
-            window.location.href = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'dest=drive';
-            this.classList.add('is-saving');
-            this.setAttribute('aria-busy', 'true');
-            if (!this.getAttribute('data-label')) { this.setAttribute('data-label', this.textContent); }
-            this.textContent = 'Saving to Google Drive…';
+            run(this);
         });
     }
+    cancelBtn.addEventListener('click', function () { cancelled = true; cancelBtn.hidden = true; msgEl.textContent = 'Stopping after the current file…'; });
+    closeBtn.addEventListener('click', function () { panel.hidden = true; });
     paint();
 })();
 </script>

@@ -18,17 +18,16 @@
 .status-pill { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 700; }
 .status-pill.ok { background: #dff1e6; color: #287348; }
 .status-pill.off { background: #fff3cd; color: #856404; }
-.account-box {
-    display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0 4px; padding: 10px 14px;
-    background: #fffbea; border: 1px solid #e5d99e; border-left: 3px solid #c89a12; border-radius: 7px;
-}
-.account-box code { font-size: 14px; color: #4a4037; word-break: break-all; }
 .steps { margin: 14px 0 0 20px; padding: 0; line-height: 1.7; color: #4b4039; font-size: 14px; }
 .steps li { margin-bottom: 4px; }
+.steps code, .origin { background: #f3ede2; padding: 1px 6px; border-radius: 4px; font-size: 13px; word-break: break-all; }
 .inline-form { display: flex; gap: 10px; margin-top: 6px; }
 .inline-form input { flex: 1; border-radius: 7px; border-color: #cfc7bf; }
 .hint { font-size: 12.5px; color: #8f857d; margin-top: 8px; line-height: 1.5; }
 .folder-now { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+#check-msg { margin-top: 12px; padding: 10px 14px; border-radius: 7px; font-size: 14px; display: none; }
+#check-msg.error { display: block; background: #fdf1f0; border: 1px solid #e6beba; color: #a63833; }
+#check-msg.info { display: block; background: #fffbea; border: 1px solid #e5d99e; color: #725b29; }
 @media (max-width: 640px) { .form-panel { padding: 22px 18px; } .inline-form { flex-direction: column; } }
 {% endblock %}
 
@@ -41,21 +40,19 @@
 
     <section class="form-panel">
         <div class="panel-title">
-            <h2>Connection</h2>
-            <p>The system saves files to Drive through a Google account made for it (a service account).</p>
+            <h2>How it works</h2>
+            <p>When HR saves to Google Drive, a Google sign-in pop-up opens. They sign in with their own Google account, and the file goes into the folder below. The website never keeps a Google password.</p>
         </div>
-        {% if connected %}
-        <span class="status-pill ok">Connected</span>
-        <p class="hint" style="margin-top:12px;">Share your Drive folder with this email address and give it <strong>Editor</strong> access:</p>
-        <div class="account-box"><code id="account-email">{{ account }}</code></div>
+        {% if google_client_id %}
+        <span class="status-pill ok">Google sign-in is set up</span>
         {% else %}
-        <span class="status-pill off">Not connected yet</span>
-        <p class="hint" style="margin-top:12px;">The service account key has not been added to the server. The person who manages the website needs to:</p>
+        <span class="status-pill off">Not set up yet</span>
+        <p class="hint" style="margin-top:12px;">The person who manages the website needs to do this once:</p>
         <ol class="steps">
-            <li>Create a Google Cloud project and turn on the <strong>Google Drive API</strong>.</li>
-            <li>Create a <strong>service account</strong> and download its key (a JSON file).</li>
-            <li>Add the whole contents of that file in Vercel as an environment variable named <code>GOOGLE_SERVICE_ACCOUNT_JSON</code>, then redeploy.</li>
-            <li>Come back to this page. The account's email address will appear here to share the folder with.</li>
+            <li>In Google Cloud, turn on the <strong>Google Drive API</strong>, and set up the <strong>OAuth consent screen</strong> (External) and publish it.</li>
+            <li>Create an <strong>OAuth client ID</strong> of type <strong>Web application</strong>. Under <strong>Authorized JavaScript origins</strong>, add <span class="origin">{{ origin }}</span></li>
+            <li>Copy the <strong>Client ID</strong> and add it in Vercel as an environment variable named <code>GOOGLE_CLIENT_ID</code>, then redeploy. The client ID is not secret, and no password or key is needed.</li>
+            <li>Come back to this page.</li>
         </ol>
         {% endif %}
     </section>
@@ -74,7 +71,6 @@
                 {% if folder.link %}<div class="hint"><a href="{{ folder.link }}" target="_blank" rel="noopener" style="color:var(--plum); font-weight:600;">Open in Google Drive</a></div>{% endif %}
             </div>
             <form method="POST" onsubmit="return confirm('Stop using this folder? Downloads will go to the computer again.');">
-                <input type="hidden" name="action" value="remove">
                 <button type="submit" class="btn btn-danger btn-sm">Remove folder</button>
             </form>
         </div>
@@ -83,23 +79,57 @@
         {% else %}
         <label style="margin-top:0; font-weight:700; font-size:13px;">Folder link</label>
         {% endif %}
-        <form method="POST" class="inline-form">
-            <input type="hidden" name="action" value="save">
-            <input type="text" name="folder_link" placeholder="https://drive.google.com/drive/folders/…" required {% if not connected %}disabled{% endif %}>
-            <button type="submit" class="btn btn-gold" {% if not connected %}disabled{% endif %}>Save and check</button>
-        </form>
-        <div class="hint">Open the folder in Google Drive and copy its link from the browser. The system checks that it can reach the folder before saving it.</div>
+        <div class="inline-form">
+            <input type="text" id="folder-link" placeholder="https://drive.google.com/drive/folders/…" {% if not google_client_id %}disabled{% endif %}>
+            <button type="button" id="check-btn" class="btn btn-gold" {% if not google_client_id %}disabled{% endif %}>Save and check</button>
+        </div>
+        <div class="hint">Open the folder in Google Drive and copy its link from the browser. A Google sign-in pop-up will open so the folder can be checked. Sign in with the Google account that owns the folder (or can edit it).</div>
+        <div id="check-msg" role="status" aria-live="polite"></div>
     </section>
 
     <section class="form-panel">
         <div class="panel-title"><h2>How it is used</h2></div>
         <ul class="steps" style="margin-top:0;">
             <li>On a position's applicants page, choose <strong>Google Drive</strong> in "Save downloads to".</li>
+            <li>Click any download button. A Google sign-in pop-up may open the first time. Allow pop-ups for this site if it is blocked.</li>
             <li>The Excel lists are saved in that position's folder. The documents are saved in one folder per applicant.</li>
-            <li>A large set of documents is saved in steps. If a message says more files are waiting, click the button again. Files already in Drive are skipped.</li>
+            <li>Keep the page open while documents are saved. If you stop, click the button again and the files already in Drive are skipped.</li>
             <li>Every save is written to the audit log.</li>
         </ul>
         <p class="hint">Applicant documents contain personal data. Keep the Drive folder shared only with the HR staff who need it.</p>
     </section>
 </div>
+
+<script src="/static/drive_save.js"></script>
+<script>
+(function () {
+    var btn = document.getElementById('check-btn');
+    var input = document.getElementById('folder-link');
+    var msg = document.getElementById('check-msg');
+    if (!btn || !window.DriveSave) { return; }
+    DriveSave.configure({ clientId: {{ google_client_id|tojson }}, folderId: '' });
+    DriveSave.preload();
+
+    function say(text, kind) { msg.textContent = text; msg.className = kind; }
+
+    btn.addEventListener('click', function () {
+        var id = DriveSave.parseFolderId(input.value);
+        if (!id) { say('Paste the link of a Google Drive folder.', 'error'); return; }
+        btn.disabled = true;
+        say('Opening the Google sign-in…', 'info');
+        DriveSave.checkFolder(id).then(function (f) {
+            say('Folder found: ' + f.name + '. Saving…', 'info');
+            return fetch('/admin/drive/save', {
+                method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ folder_id: f.id, name: f.name })
+            }).then(function (r) { return r.json().then(function (j) { if (!j.ok) { throw new Error(j.error || 'Could not save the folder.'); } }); });
+        }).then(function () {
+            window.location.reload();
+        }).catch(function (err) {
+            say((err && err.message) || 'Something went wrong. Please try again.', 'error');
+            btn.disabled = false;
+        });
+    });
+})();
+</script>
 {% endblock %}

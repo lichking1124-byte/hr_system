@@ -15,7 +15,6 @@ from screening_rules import decide, posting_terms, applicant_profile
 from duplicates import PeopleIndex, same_email
 from ai_screener import advise_applicant, read_documents
 from exporter import export_qualified, export_all, export_applicant_list, export_applicants_by_position
-import gdrive
 from ad_generator import generate_job_ad_image
 from cloudinary_uploader import upload_file
 from config import SECRET_KEY, CAMPUSES
@@ -792,8 +791,9 @@ def admin_applicants(job_id):
 
     drive = get_drive_settings()
     return render_template('admin/applicants.html', job=job, applicants=applicants, related_map=related_map,
-                           drive_ready=bool(gdrive.configured() and drive['id']), drive_folder=drive,
-                           drive_link=session.pop('drive_link', None))
+                           drive_ready=bool(google_client_id() and drive['id']), drive_folder=drive,
+                           google_client_id=google_client_id(),
+                           position_folder=_position_folder_name(dict(job)))
 
 STATUS_LABELS = {'qualified': 'Qualified', 'under_review': 'Under review', 'unqualified': 'Disqualified'}
 
@@ -1395,12 +1395,6 @@ def download_applicant_documents(job_id, applicant_id):
         flash('No documents found for this applicant.')
         return redirect(url_for('admin_applicants', job_id=job_id))
 
-    if _wants_drive():
-        conn = get_db()
-        job = conn.execute('SELECT * FROM job_postings WHERE id = ?', (job_id,)).fetchone()
-        conn.close()
-        return drive_save_documents(dict(job), [dict(applicant)], job_id)
-
     zip_buffer = BytesIO()
     with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
         for doc in docs:
@@ -1433,9 +1427,6 @@ def download_all_documents(job_id):
     if not applicants:
         flash('No applicants found.')
         return redirect(url_for('admin_applicants', job_id=job_id))
-
-    if _wants_drive():
-        return drive_save_documents(dict(job), [dict(a) for a in applicants], job_id)
 
     zip_buffer = BytesIO()
     with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
@@ -1479,7 +1470,8 @@ def download_qualified(job_id):
         flash('No qualified applicants to download.')
         return redirect(url_for('admin_applicants', job_id=job_id))
 
-    return deliver_excel(buffer, "qualified_applicants.xlsx", dict(job) if job else None, job_id)
+    return send_file(buffer, as_attachment=True, download_name="qualified_applicants.xlsx",
+                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 @app.route('/admin/job/<int:job_id>/download/all')
 def download_all(job_id):
@@ -1501,7 +1493,8 @@ def download_all(job_id):
         flash('No screened applicants to download.')
         return redirect(url_for('admin_applicants', job_id=job_id))
 
-    return deliver_excel(buffer, "all_applicants.xlsx", dict(job) if job else None, job_id)
+    return send_file(buffer, as_attachment=True, download_name="all_applicants.xlsx",
+                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 def _file_slug(text):
     return re.sub(r'[^A-Za-z0-9]+', '_', str(text or 'positions')).strip('_')[:40] or 'positions'
@@ -1529,7 +1522,9 @@ def download_applicant_list(job_id):
         return redirect(url_for('admin_applicants', job_id=job_id))
 
     log_action('export.applicants', 'job', job_id, f'list of all applicants ({len(applicants)} row(s))')
-    return deliver_excel(buffer, f"applicants_{_file_slug(job['title'])}.xlsx", dict(job), job_id)
+    return send_file(buffer, as_attachment=True,
+                     download_name=f"applicants_{_file_slug(job['title'])}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.route('/admin/download/applicants-by-position')
@@ -1554,18 +1549,31 @@ def download_applicants_by_position():
     buffer = export_applicants_by_position(groups)
     if not buffer:
         flash('There are no applicants for the open positions yet.')
-        return _drive_back(None)
+        return redirect(url_for('admin_home'))
 
     log_action('export.applicants', 'job', 'all-open', f'{len(groups)} open position(s), {total} applicant row(s)')
-    return deliver_excel(buffer, "applicants_all_open_positions.xlsx", None, None)
+    return send_file(buffer, as_attachment=True, download_name="applicants_all_open_positions.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
-# ---------------------------------------------------------------- Google Drive: send downloads to Drive
-XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-# One click may spend about this many seconds saving files. Vercel stops a request after a short time, so a
-# big set of documents is saved in steps: the files already in Drive are skipped when HR clicks again.
-DRIVE_TIME_BUDGET = float(os.environ.get('DRIVE_TIME_BUDGET', '7'))
+# ---------------------------------------------------------------- Google Drive: save downloads to Drive
+# The saving happens in HR's own browser: HR signs in to Google in a pop-up, and the browser uploads straight
+# into the Drive folder. The server never holds a Google password or key. It only (1) remembers the folder HR
+# chose, (2) hands the browser the list of files to save, and (3) records what was saved in the audit log.
 DRIVE_KEYS = ('gdrive_folder_id', 'gdrive_folder_name', 'gdrive_folder_link')
+DRIVE_ID_OK = re.compile(r'^[A-Za-z0-9_-]{10,}$')
+
+
+def google_client_id():
+    """The public OAuth client ID that lets the page show Google's sign-in pop-up (not a secret)."""
+    return os.environ.get('GOOGLE_CLIENT_ID', '').strip()
+
+
+def drive_safe_name(text, default='Untitled', limit=100):
+    """A file or folder name that Drive and Windows both accept."""
+    name = re.sub(r'[\\/:*?"<>|\r\n\t]+', ' ', str(text or ''))
+    name = re.sub(r'\s+', ' ', name).strip(' .')
+    return (name[:limit].strip(' .')) or default
 
 
 def get_drive_settings():
@@ -1579,7 +1587,10 @@ def get_drive_settings():
             out[r['key'].replace('gdrive_folder_', '')] = r['value'] or ''
     except Exception as e:
         print(f"Reading the Drive settings failed: {e}")
-    out['link'] = gdrive.safe_link(out['link'])
+    if out['id'] and DRIVE_ID_OK.match(out['id']):
+        out['link'] = f"https://drive.google.com/drive/folders/{out['id']}"
+    else:
+        out['id'] = out['link'] = ''
     return out
 
 
@@ -1592,130 +1603,17 @@ def set_drive_settings(folder_id, name, link):
     conn.close()
 
 
-def _wants_drive():
-    return request.args.get('dest') == 'drive'
-
-
-def _drive_back(job_id=None):
-    """Where HR lands after saving to Drive: the applicants page of the position they came from."""
-    if not job_id:
-        job_id = request.args.get('from', type=int)
-    return redirect(url_for('admin_applicants', job_id=job_id)) if job_id else redirect(url_for('admin_home'))
-
-
-def _drive_root():
-    if not gdrive.configured():
-        raise gdrive.DriveError('Google Drive is not connected yet. Ask the HRMO administrator to set it up.')
-    folder = get_drive_settings()
-    if not folder['id']:
-        raise gdrive.DriveError('No Google Drive folder has been chosen yet. The HRMO administrator can choose '
-                                'one on the Google Drive page.')
-    return folder['id']
-
-
 def _position_folder_name(job):
-    return gdrive.safe_name(f"{job['title']} - {job['campus']} (#{job['id']})", 'Position')
+    return drive_safe_name(f"{job['title']} - {job['campus']} (#{job['id']})", 'Position')
 
 
 def _applicant_folder_name(applicant):
-    return gdrive.safe_name(f"{applicant.get('control_number') or 'Applicant ' + str(applicant['id'])} - "
-                            f"{applicant['full_name']}", 'Applicant')
+    return drive_safe_name(f"{applicant['control_number'] or 'Applicant ' + str(applicant['id'])} - "
+                           f"{applicant['full_name']}", 'Applicant')
 
 
 def _drive_doc_name(doc):
-    return gdrive.safe_name(f"{doc['document_type']} - {doc['filename']}", f"document_{doc['id']}")
-
-
-def deliver_excel(buffer, filename, job=None, back_job_id=None):
-    """Sends an Excel file to the browser, or to the office Drive folder when HR chose Google Drive."""
-    if not _wants_drive():
-        return send_file(buffer, as_attachment=True, download_name=filename, mimetype=XLSX_MIME)
-
-    stem, ext = os.path.splitext(filename)
-    stamp = (datetime.utcnow() + timedelta(hours=8)).strftime('%Y-%m-%d_%H%M')
-    try:
-        parent = _drive_root()
-        if job:
-            parent = gdrive.ensure_folder(parent, _position_folder_name(job))
-        info = gdrive.upload_bytes(parent, f"{stem}_{stamp}{ext}", buffer.getvalue(), XLSX_MIME)
-    except gdrive.DriveError as e:
-        flash(str(e), 'error')
-        return _drive_back(back_job_id)
-
-    if info['link']:
-        session['drive_link'] = info['link']
-    log_action('export.drive', 'job', back_job_id or 'all-open', f"saved {info['name']} to Google Drive")
-    flash(f"Saved to Google Drive: {info['name']}")
-    return _drive_back(back_job_id)
-
-
-def drive_save_documents(job, applicants, back_job_id):
-    """Saves applicants' documents into Drive: Position folder / one folder per applicant / their files."""
-    try:
-        position = gdrive.ensure_folder(_drive_root(), _position_folder_name(job))
-    except gdrive.DriveError as e:
-        flash(str(e), 'error')
-        return _drive_back(back_job_id)
-
-    deadline = time.monotonic() + DRIVE_TIME_BUDGET
-    uploaded = skipped = failed = pending = 0
-    error = None
-    conn = get_db()
-    try:
-        for ap in applicants:
-            docs = conn.execute('SELECT * FROM applicant_documents WHERE applicant_id = ? AND replaced_at IS NULL '
-                                'ORDER BY id', (ap['id'],)).fetchall()
-            if not docs:
-                continue
-            if time.monotonic() > deadline:
-                pending += len(docs)
-                continue
-            folder = gdrive.ensure_folder(position, _applicant_folder_name(ap))
-            existing = gdrive.list_child_names(folder)
-            for doc in docs:
-                name = _drive_doc_name(doc)
-                if name.lower() in existing:
-                    skipped += 1
-                    continue
-                if time.monotonic() > deadline:
-                    pending += 1
-                    continue
-                try:
-                    resp = requests.get(doc['filepath'], timeout=20)
-                except requests.RequestException:
-                    failed += 1
-                    continue
-                if resp.status_code != 200:
-                    failed += 1
-                    continue
-                gdrive.upload_bytes(folder, name, resp.content,
-                                    mimetypes.guess_type(doc['filename'] or '')[0] or 'application/octet-stream')
-                uploaded += 1
-                existing.add(name.lower())
-    except gdrive.DriveError as e:
-        error = str(e)
-    finally:
-        conn.close()
-
-    parts = []
-    if uploaded:
-        parts.append(f"Saved {uploaded} file(s) to Google Drive" + (f" ({skipped} were already there)." if skipped else "."))
-    elif skipped and not pending and not failed and not error:
-        parts.append("Everything was already in Google Drive.")
-    if pending:
-        parts.append(f"{pending} more file(s) are waiting. Click the button again to continue.")
-    if failed:
-        parts.append(f"{failed} file(s) could not be read and were skipped.")
-    if error:
-        parts.append(error)
-    if not parts:
-        parts.append("There were no documents to save.")
-
-    session['drive_link'] = f"https://drive.google.com/drive/folders/{position}"
-    log_action('export.drive', 'job', back_job_id or job['id'],
-               f"documents: {uploaded} saved, {skipped} already there, {pending} waiting, {failed} failed")
-    flash(' '.join(parts), 'error' if (error or failed) and not uploaded else 'message')
-    return _drive_back(back_job_id)
+    return drive_safe_name(f"{doc['document_type']} - {doc['filename']}", f"document_{doc['id']}")
 
 
 @app.route('/admin/drive', methods=['GET', 'POST'])
@@ -1727,28 +1625,112 @@ def admin_drive_settings():
         flash('Only the HRMO administrator can change the Google Drive settings.', 'error')
         return redirect(url_for('admin_home'))
 
-    if request.method == 'POST':
-        if request.form.get('action') == 'remove':
-            set_drive_settings('', '', '')
-            log_action('drive.settings', 'settings', 'gdrive', 'Google Drive folder removed')
-            flash('The Google Drive folder was removed. Downloads will go to the computer.')
-        else:
-            folder_id = gdrive.parse_folder_id(request.form.get('folder_link'))
-            if not folder_id:
-                flash('Paste the link of a Google Drive folder.', 'error')
-            else:
-                try:
-                    info = gdrive.check_folder(folder_id)
-                except gdrive.DriveError as e:
-                    flash(str(e), 'error')
-                else:
-                    set_drive_settings(info['id'], info['name'], info['link'])
-                    log_action('drive.settings', 'settings', 'gdrive', f"folder set to {info['name']}")
-                    flash(f"Connected to the Google Drive folder \"{info['name']}\".")
+    if request.method == 'POST':          # only "remove the folder" is posted as a normal form
+        set_drive_settings('', '', '')
+        log_action('drive.settings', 'settings', 'gdrive', 'Google Drive folder removed')
+        flash('The Google Drive folder was removed. Downloads will go to the computer.')
         return redirect(url_for('admin_drive_settings'))
 
-    return render_template('admin/drive_settings.html', connected=gdrive.configured(),
-                           account=gdrive.service_account_email(), folder=get_drive_settings())
+    return render_template('admin/drive_settings.html', google_client_id=google_client_id(),
+                           folder=get_drive_settings(), origin=request.host_url.rstrip('/'))
+
+
+@app.route('/admin/drive/save', methods=['POST'])
+def admin_drive_save():
+    """Called by the settings page after the browser has checked the folder with Google."""
+    if 'admin' not in session or session.get('role') != 'hrmo':
+        return jsonify(ok=False, error='Only the HRMO administrator can do this.'), 403
+    data = request.get_json(silent=True) or {}
+    folder_id = str(data.get('folder_id', '')).strip()
+    name = re.sub(r'\s+', ' ', str(data.get('name', '')).strip())[:200]
+    if not DRIVE_ID_OK.match(folder_id) or not name:
+        return jsonify(ok=False, error='That does not look like a Google Drive folder.'), 400
+    set_drive_settings(folder_id, name, f'https://drive.google.com/drive/folders/{folder_id}')
+    log_action('drive.settings', 'settings', 'gdrive', f'folder set to {name}')
+    flash(f'Connected to the Google Drive folder "{name}".')
+    return jsonify(ok=True)
+
+
+@app.route('/admin/job/<int:job_id>/drive-manifest')
+def admin_drive_manifest(job_id):
+    """What the browser should save to Drive for one position (or one applicant): folder and file names, and
+    where to fetch each original file from."""
+    if 'admin' not in session:
+        return jsonify(ok=False, error='Please log in again.'), 401
+    only = request.args.get('applicant', type=int)
+    conn = get_db()
+    job = conn.execute('SELECT * FROM job_postings WHERE id = ?', (job_id,)).fetchone()
+    if not job:
+        conn.close()
+        return jsonify(ok=False, error='Position not found.'), 404
+    if only:
+        applicants = conn.execute('SELECT * FROM applicants WHERE id = ? AND job_id = ?', (only, job_id)).fetchall()
+    else:
+        applicants = conn.execute('SELECT * FROM applicants WHERE job_id = ? ORDER BY id', (job_id,)).fetchall()
+    out = []
+    for ap in applicants:
+        docs = _applicant_documents(conn, ap['id'])
+        if not docs:
+            continue
+        out.append({
+            'id': ap['id'],
+            'folder': _applicant_folder_name(ap),
+            'docs': [{
+                'name': _drive_doc_name(d),
+                'mime': mimetypes.guess_type(d['filename'] or '')[0] or 'application/octet-stream',
+                'url': f"/admin/job/{job_id}/applicant/{ap['id']}/document/{i}/raw",
+            } for i, d in enumerate(docs)],
+        })
+    conn.close()
+    return jsonify(ok=True, positionFolder=_position_folder_name(dict(job)), applicants=out)
+
+
+@app.route('/admin/job/<int:job_id>/applicant/<int:applicant_id>/document/<int:idx>/raw')
+def admin_raw_document(job_id, applicant_id, idx):
+    """The original uploaded file, unchanged, for staff only (used when saving to Google Drive)."""
+    if 'admin' not in session:
+        return "Please log in again.", 401
+    conn = get_db()
+    applicant = conn.execute('SELECT id FROM applicants WHERE id = ? AND job_id = ?', (applicant_id, job_id)).fetchone()
+    docs = _applicant_documents(conn, applicant_id) if applicant else []
+    conn.close()
+    if not applicant or idx < 0 or idx >= len(docs):
+        return "Not found", 404
+    doc = docs[idx]
+    host = urlparse(doc['filepath'] or '').hostname or ''
+    if not host.endswith('cloudinary.com'):
+        return "Document location not allowed", 400
+    try:
+        resp = requests.get(doc['filepath'], timeout=20)
+    except requests.RequestException:
+        return "The document could not be loaded. Please try again.", 502
+    if resp.status_code != 200:
+        return "The document could not be loaded.", 502
+    out = Response(resp.content, mimetype=mimetypes.guess_type(doc['filename'] or '')[0] or 'application/octet-stream')
+    out.headers['Cache-Control'] = 'no-store'
+    out.headers['X-Content-Type-Options'] = 'nosniff'
+    return out
+
+
+@app.route('/admin/drive/log', methods=['POST'])
+def admin_drive_log():
+    """The browser reports what it saved to Drive, so it appears in the audit log."""
+    if 'admin' not in session:
+        return jsonify(ok=False), 401
+    d = request.get_json(silent=True) or {}
+    def num(key):
+        try:
+            return max(0, min(int(d.get(key, 0)), 100000))
+        except (TypeError, ValueError):
+            return 0
+    what = 'documents' if d.get('what') == 'documents' else 'excel'
+    target = str(d.get('job_id') or 'all-open')[:20]
+    detail = (f"{what} saved to Google Drive: {num('saved')} saved, {num('skipped')} already there, "
+              f"{num('failed')} failed")
+    if what == 'excel' and d.get('filename'):
+        detail = f"saved {drive_safe_name(d.get('filename'))} to Google Drive"
+    log_action('export.drive', 'job', target, detail)
+    return jsonify(ok=True)
 
 
 if __name__ == '__main__':

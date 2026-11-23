@@ -11,4 +11,3 @@ cloudinary
 requests
 bcrypt
 mammoth
-google-auth
