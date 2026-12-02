@@ -151,6 +151,14 @@
                     <div class="field-hint">Choosing Academic or Non-academic fills in HR's official list of required documents. You can still edit it.</div>
                 </div>
                 <div class="field">
+                    <label>Employment Status</label>
+                    <select name="employment_status">
+                        <option value="" {% if not job or not job.employment_status %}selected{% endif %}>Not set</option>
+                        <option value="regular" {% if job and job.employment_status == 'regular' %}selected{% endif %}>Regular</option>
+                        <option value="non_regular" {% if job and job.employment_status == 'non_regular' %}selected{% endif %}>Non-Regular</option>
+                    </select>
+                </div>
+                <div class="field">
                     <label>Application Deadline</label>
                     <input type="date" name="deadline"
                            value="{{ job.deadline if job and job.deadline else '' }}">

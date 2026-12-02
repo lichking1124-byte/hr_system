@@ -74,6 +74,14 @@ def ensure_position_type_column():
 ensure_position_type_column()
 
 
+def ensure_employment_status_column():
+    """job_postings.employment_status (regular / non_regular)."""
+    _add_missing_columns('job_postings', ['employment_status'])
+
+
+ensure_employment_status_column()
+
+
 def ensure_extra_field_columns():
     """HR-defined extra questions on a posting, and the applicants' answers to them."""
     _add_missing_columns('job_postings', ['extra_fields', 'training', 'custom_qualifications'])
@@ -229,6 +237,13 @@ def clean_position_type(value):
     return value if value in VALID_TYPES else None
 
 
+VALID_EMPLOYMENT_STATUSES = ('regular', 'non_regular')
+
+
+def clean_employment_status(value):
+    return value if value in VALID_EMPLOYMENT_STATUSES else None
+
+
 init_auth(app)
 app.register_blueprint(accounts)
 
@@ -260,7 +275,7 @@ def home():
     for campus in CAMPUSES:
         jobs_by_campus[campus] = [p for p in postings if p['campus'] == campus]
 
-    return render_template('applicant/home.html', jobs_by_campus=jobs_by_campus)
+    return render_template('applicant/home.html', jobs_by_campus=jobs_by_campus, hero=get_hero_content())
 
 @app.route('/job/<int:job_id>')
 def job_detail(job_id):
@@ -622,8 +637,8 @@ def admin_new_job():
             INSERT INTO job_postings
             (campus, title, description, skills, experience,
              education, other_requirements, required_documents, mandatory_requirements,
-             deadline, position_type, extra_fields, training, custom_qualifications)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             deadline, position_type, extra_fields, training, custom_qualifications, employment_status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''', (
             request.form['campus'],
             request.form['title'],
@@ -638,7 +653,8 @@ def admin_new_job():
             clean_position_type(request.form.get('position_type')),
             json.dumps(parse_extra_fields(request.form)),
             (request.form.get('training') or '').strip()[:500],
-            json.dumps(parse_custom_qualifications(request.form))
+            json.dumps(parse_custom_qualifications(request.form)),
+            clean_employment_status(request.form.get('employment_status'))
         ))
         conn.commit()
         conn.close()
@@ -677,7 +693,8 @@ def admin_edit_job(job_id):
             campus=?, title=?, description=?, skills=?,
             experience=?, education=?, other_requirements=?,
             required_documents=?, mandatory_requirements=?, is_active=?,
-            deadline=?, position_type=?, extra_fields=?, training=?, custom_qualifications=?
+            deadline=?, position_type=?, extra_fields=?, training=?, custom_qualifications=?,
+            employment_status=?
             WHERE id=?
         ''', (
             request.form['campus'],
@@ -695,6 +712,7 @@ def admin_edit_job(job_id):
             json.dumps(parse_extra_fields(request.form)),
             (request.form.get('training') or '').strip()[:500],
             json.dumps(parse_custom_qualifications(request.form)),
+            clean_employment_status(request.form.get('employment_status')),
             job_id
         ))
         conn.commit()
@@ -1658,6 +1676,68 @@ def set_drive_settings(folder_id, name, link):
                      'ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value RETURNING key', (key, value))
     conn.commit()
     conn.close()
+
+
+HERO_KEYS = ('home_hero_tag', 'home_hero_title', 'home_hero_highlight', 'home_hero_lead')
+HERO_DEFAULTS = {
+    'home_hero_tag': 'Now Hiring · BulSU Careers',
+    'home_hero_title': 'Join Our Academic',
+    'home_hero_highlight': 'Family of Scholars',
+    'home_hero_lead': ('Bulacan State University invites qualified individuals to apply for open positions '
+                        'across our campuses in the Province of Bulacan. Shape the future of education with a '
+                        'community dedicated to excellence and service.'),
+}
+
+
+def get_hero_content():
+    """The homepage hero text HR has set, falling back to the original wording for anything unset."""
+    out = dict(HERO_DEFAULTS)
+    try:
+        conn = get_db()
+        rows = conn.execute('SELECT key, value FROM app_settings WHERE key IN (?, ?, ?, ?)', HERO_KEYS).fetchall()
+        conn.close()
+        for r in rows:
+            if r['value']:
+                out[r['key']] = r['value']
+    except Exception as e:
+        print(f"Reading the homepage hero settings failed, using the defaults: {e}")
+    return out
+
+
+def set_hero_content(values):
+    conn = get_db()
+    for key in HERO_KEYS:
+        conn.execute('INSERT INTO app_settings (key, value) VALUES (?, ?) '
+                     'ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value RETURNING key',
+                     (key, values.get(key, '').strip()))
+    conn.commit()
+    conn.close()
+
+
+@app.route('/admin/site-content', methods=['GET', 'POST'])
+def admin_site_content():
+    """Where HR edits the homepage hero text (the tag line, headline and paragraph applicants see)."""
+    if 'admin' not in session:
+        return redirect(url_for('admin_login'))
+    if session.get('role') != 'hrmo':
+        flash('Only the HRMO administrator can change the homepage text.', 'error')
+        return redirect(url_for('admin_home'))
+
+    if request.method == 'POST':
+        values = {
+            'home_hero_tag': request.form.get('home_hero_tag', '')[:100],
+            'home_hero_title': request.form.get('home_hero_title', '')[:100],
+            'home_hero_highlight': request.form.get('home_hero_highlight', '')[:100],
+            'home_hero_lead': request.form.get('home_hero_lead', '')[:600],
+        }
+        if not all(values.values()):
+            flash('Please fill in every field, or leave the page unchanged to keep the current wording.', 'error')
+        else:
+            set_hero_content(values)
+            flash('Homepage text updated.')
+        return redirect(url_for('admin_site_content'))
+
+    return render_template('admin/site_content.html', hero=get_hero_content(), defaults=HERO_DEFAULTS)
 
 
 def _position_folder_name(job):

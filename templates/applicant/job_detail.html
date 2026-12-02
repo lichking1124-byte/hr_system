@@ -47,7 +47,9 @@
 {% block content %}
 <div class="job-header">
     <h1>{{ job.title }}</h1>
-    <p>📍 {{ job.campus }}</p>
+    <p>📍 {{ job.campus }}
+        {% if job.employment_status == 'regular' %}· Regular{% elif job.employment_status == 'non_regular' %}· Non-Regular{% endif %}
+    </p>
 </div>
 
 <div class="card">

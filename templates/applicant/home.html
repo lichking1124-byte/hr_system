@@ -106,13 +106,9 @@
 {% set total_jobs = jobs_by_campus.values() | map('length') | sum %}
 <section class="hero">
     <div class="hero-inner">
-        <div class="hero-tag">Now Hiring · BulSU Careers</div>
-        <h1>Join Our Academic<br><span>Family of Scholars</span></h1>
-        <p class="lead">
-            Bulacan State University invites qualified individuals to apply for open positions
-            across our campuses in the Province of Bulacan. Shape the future of education with a
-            community dedicated to excellence and service.
-        </p>
+        <div class="hero-tag">{{ hero.home_hero_tag }}</div>
+        <h1>{{ hero.home_hero_title }}<br><span>{{ hero.home_hero_highlight }}</span></h1>
+        <p class="lead">{{ hero.home_hero_lead }}</p>
         <div class="hero-stats">
             <div class="hero-stat"><div class="num">{{ jobs_by_campus | length }}</div><div class="lbl">Campuses</div></div>
             <div class="hero-stat"><div class="num">{{ total_jobs }}</div><div class="lbl">Open Positions</div></div>
