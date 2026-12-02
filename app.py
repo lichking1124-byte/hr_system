@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, date
 from database import get_db, init_db
 from resume_parser import extract_text_from_pdf
 from screening_rules import decide, posting_terms, applicant_profile
-from duplicates import PeopleIndex, same_email
+from duplicates import PeopleIndex, same_email, normalize_phone
 from ai_screener import advise_applicant, read_documents
 from exporter import export_qualified, export_all, export_applicant_list, export_applicants_by_position
 from ad_generator import generate_job_ad_image
@@ -81,6 +81,34 @@ def ensure_extra_field_columns():
 
 
 ensure_extra_field_columns()
+
+
+def ensure_no_duplicate_applications():
+    """Safety net at the DATABASE level: only one row per (job_id, email) can ever exist.
+    The duplicate check in the apply() route reads existing rows before inserting, but two
+    submissions arriving at almost the same instant (a fast double-click, or a slow connection
+    causing the browser to resend the form) can both pass that check before either one has
+    finished inserting. This unique index makes the database itself refuse the second insert,
+    no matter how close together the two requests land."""
+    conn = get_db()
+    try:
+        conn.execute("SET LOCAL lock_timeout = '5s'")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS applicants_job_email_unique "
+            "ON applicants (job_id, lower(email))"
+        )
+        conn.commit()
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        print(f"creating the duplicate-application safety index failed (it will be retried on the next start): {e}")
+    finally:
+        conn.close()
+
+
+ensure_no_duplicate_applications()
 
 
 # ---------------------------------------------------------------- shared document lists
@@ -291,21 +319,44 @@ def apply(job_id):
         email = request.form['email']
         phone = request.form['phone']
 
-        # The same email cannot apply to the SAME position twice. Applying to other positions is allowed.
+        # The same email OR the same phone number cannot apply to the SAME position twice.
+        # Applying to other positions is allowed.
         conn = get_db()
-        earlier = conn.execute('SELECT email FROM applicants WHERE job_id = ?', (job_id,)).fetchall()
+        earlier = conn.execute('SELECT email, phone FROM applicants WHERE job_id = ?', (job_id,)).fetchall()
         conn.close()
-        if any(same_email(email, r['email']) for r in earlier):
+        phone_norm = normalize_phone(phone)
+        is_duplicate = any(
+            same_email(email, r['email']) or (phone_norm and phone_norm == normalize_phone(r['phone']))
+            for r in earlier
+        )
+        if is_duplicate:
             log_action('application.duplicate_blocked', 'job', job_id,
-                       'the same email had already applied to this position', username='(applicant)', role='applicant')
+                       'the same email or phone number had already applied to this position',
+                       username='(applicant)', role='applicant')
             return render_template('applicant/already_applied.html', job=job), 409
 
         conn = get_db()
         cursor = conn.cursor()
-        cursor.execute('''
-            INSERT INTO applicants (job_id, full_name, email, phone, extra_answers)
-            VALUES (?, ?, ?, ?, ?)
-        ''', (job_id, full_name, email, phone, json.dumps(extra_answers) if extra_answers else None))
+        try:
+            cursor.execute('''
+                INSERT INTO applicants (job_id, full_name, email, phone, extra_answers)
+                VALUES (?, ?, ?, ?, ?)
+            ''', (job_id, full_name, email, phone, json.dumps(extra_answers) if extra_answers else None))
+        except Exception as e:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            conn.close()
+            if 'duplicate' in str(e).lower() or 'unique' in str(e).lower():
+                # Two submissions for the same job + email landed at almost the same instant;
+                # the database's unique index let only one of them through. Treat this exactly
+                # like the ordinary duplicate-application case.
+                log_action('application.duplicate_blocked', 'job', job_id,
+                           'the same email had already applied to this position (near-simultaneous submit)',
+                           username='(applicant)', role='applicant')
+                return render_template('applicant/already_applied.html', job=job), 409
+            raise
         applicant_id = cursor.lastrowid
 
         # Control number: unique, human-readable reference the applicant can
@@ -337,8 +388,14 @@ def apply(job_id):
         return render_template('applicant/success.html', name=full_name, job=job,
                                control_number=control_number)
 
-    return render_template('applicant/apply.html', job=job, required_docs=required_docs,
-                           hints=DOC_HINTS, extra_fields=extra_fields)
+    resp = Response(render_template('applicant/apply.html', job=job, required_docs=required_docs,
+                                    hints=DOC_HINTS, extra_fields=extra_fields))
+    # Never let a browser (or a flaky/slow connection) serve a cached copy of this page for a
+    # DIFFERENT job: the form's hidden job_id would then point at the wrong posting even though
+    # the address bar shows the right one, which looks like "I can't apply to a different job."
+    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate'
+    resp.headers['Pragma'] = 'no-cache'
+    return resp
 
 @app.route('/status', methods=['GET', 'POST'])
 def check_status():
