@@ -271,7 +271,7 @@ def apply(job_id):
                 return (f'"{f["label"]}" is required. Go back and try again.', 400)
             extra_answers.append({'label': f['label'], 'answer': answer})
 
-        allowed_types = ('.pdf', '.docx')
+        allowed_types = ('.pdf',)
         for doc_type in required_docs:
             field_name = doc_type.replace(' ', '_').lower()
             files = [f for f in request.files.getlist(field_name) if f and f.filename]
@@ -280,8 +280,8 @@ def apply(job_id):
                         f'Go back and try again.', 400)
             for file in files:
                 if os.path.splitext(file.filename)[1].lower() not in allowed_types:
-                    return (f'"{file.filename}" is not accepted. Please upload PDF or Word (.docx) '
-                            f'files only. Go back and try again.', 400)
+                    return (f'"{file.filename}" is not accepted. Please upload PDF files only. '
+                            f'Go back and try again.', 400)
 
         if not request.form.get('consent'):
             return ('Please tick the data privacy consent box to submit your application. '
@@ -310,7 +310,7 @@ def apply(job_id):
 
         # Control number: unique, human-readable reference the applicant can
         # quote when following up (and later, for status lookups).
-        control_number = f"BULSU-{datetime.now().year}-{applicant_id:05d}"
+        control_number = f"BULSU-{applicant_id:05d}"
         cursor.execute(
             'UPDATE applicants SET control_number = ? WHERE id = ?',
             (control_number, applicant_id)
@@ -435,8 +435,8 @@ def applicant_documents_page():
             ctx['error'] = 'That document type is not part of this application.'
         elif not files:
             ctx['error'] = 'Please choose the file you want to upload.'
-        elif any(os.path.splitext(f.filename)[1].lower() not in ('.pdf', '.docx') for f in files):
-            ctx['error'] = 'Please upload PDF or Word (.docx) files only.'
+        elif any(os.path.splitext(f.filename)[1].lower() != '.pdf' for f in files):
+            ctx['error'] = 'Please upload PDF files only.'
         else:
             try:
                 field_name = slot.replace(' ', '_').lower()
