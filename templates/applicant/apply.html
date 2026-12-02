@@ -58,6 +58,9 @@
         <input type="file" name="{{ doc.replace(' ', '_').lower() }}"
                accept=".pdf" multiple {% if not optional %}required{% endif %}>
         <p class="file-note">PDF files only{% if hints and hints.get(doc) %} · {{ hints.get(doc) }}{% endif %}{% if optional %} · Upload only if it applies to you{% endif %}</p>
+        {% if 'training' in doc.lower() %}
+        <p class="file-note" style="color:#9a6b00;">Please combine all your training certificates into a single PDF file before uploading.</p>
+        {% endif %}
         {% endfor %}
 
         <div class="section-divider">Data Privacy Consent</div>
@@ -72,12 +75,23 @@
             </span>
         </label>
 
-        <button type="submit" class="btn btn-gold"
+        <button type="submit" class="btn btn-gold" id="submitBtn"
                 style="width:100%; padding:14px; font-size:16px; margin-top:25px;">
             Submit Application →
         </button>
     </form>
 </div>
+
+<script>
+/* Stops a second click (or a double-tap on mobile) from sending the form twice while a
+   slow connection is still working on the first submission. */
+document.querySelector('form').addEventListener('submit', function () {
+    var btn = document.getElementById('submitBtn');
+    if (btn.disabled) { return false; }   // already submitting — ignore any further attempt
+    btn.disabled = true;
+    btn.textContent = 'Submitting…';
+});
+</script>
 
 <a href="/job/{{ job.id }}"
    style="display:block; text-align:center; margin-top:10px; color:var(--plum); font-size:14px;">
