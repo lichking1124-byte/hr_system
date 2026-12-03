@@ -32,16 +32,14 @@
     color: var(--plum);
     min-width: 150px;
 }
+.doc-list { list-style: none; margin: 0; padding: 0; }
 .doc-item {
-    background: #fff8d6;
-    padding: 10px 15px;
-    border-radius: 6px;
-    margin-bottom: 8px;
+    padding: 13px 2px;
     font-size: 14px;
-    border-left: 4px solid var(--gold-dark);
-    color: var(--plum);
-    font-weight: bold;
+    color: #3a3330;
+    border-bottom: 1px solid #ece4d8;
 }
+.doc-item:last-child { border-bottom: none; }
 {% endblock %}
 
 {% block content %}
@@ -93,9 +91,11 @@
 
 <div class="card">
     <div class="section-title">Required Documents to Submit</div>
-    {% for doc in required_docs %}
-    <div class="doc-item">📄 {{ doc }}</div>
-    {% endfor %}
+    <ul class="doc-list">
+        {% for doc in required_docs %}
+        <li class="doc-item">{{ doc }}</li>
+        {% endfor %}
+    </ul>
 </div>
 
 <div style="display:flex; gap:10px; margin-top:10px;">
