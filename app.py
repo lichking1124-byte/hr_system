@@ -1694,7 +1694,8 @@ def get_hero_content():
     out = dict(HERO_DEFAULTS)
     try:
         conn = get_db()
-        rows = conn.execute('SELECT key, value FROM app_settings WHERE key IN (?, ?, ?, ?)', HERO_KEYS).fetchall()
+        placeholders = ', '.join('?' * len(HERO_KEYS))
+        rows = conn.execute(f'SELECT key, value FROM app_settings WHERE key IN ({placeholders})', HERO_KEYS).fetchall()
         conn.close()
         for r in rows:
             if r['value']:

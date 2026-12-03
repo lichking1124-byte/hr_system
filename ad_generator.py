@@ -79,6 +79,8 @@ QUAL_BOX = (74, 424, 1180, 664)                # qualifications box interior
 DESC_BOX = (74, 778, 972, 964)                 # description-of-work box interior
 DEADLINE_X, DEADLINE_CY, DEADLINE_MAX_W = 388, 1031, 360
 
+
+
 def _to_datetime(d):
     if isinstance(d, str):
         try:
