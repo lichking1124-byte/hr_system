@@ -998,6 +998,36 @@ def admin_applicant_detail(job_id, applicant_id):
                            extra_answers=extra_answers)
 
 
+@app.route('/admin/job/<int:job_id>/applicant/<int:applicant_id>/delete', methods=['POST'])
+def admin_delete_applicant(job_id, applicant_id):
+    """Fully removes an applicant and their submitted documents from the database.
+    This is permanent and cannot be undone — unlike archiving a job posting, there is no
+    restore for a deleted applicant."""
+    if 'admin' not in session:
+        return redirect(url_for('admin_login'))
+    if session.get('role') != 'hrmo':
+        flash('Only the HRMO administrator can delete an applicant.', 'error')
+        return redirect(url_for('admin_applicants', job_id=job_id))
+
+    conn = get_db()
+    applicant = conn.execute(
+        'SELECT * FROM applicants WHERE id = ? AND job_id = ?', (applicant_id, job_id)
+    ).fetchone()
+    if not applicant:
+        conn.close()
+        return "Applicant not found", 404
+
+    name = applicant['full_name']
+    conn.execute('DELETE FROM applicant_documents WHERE applicant_id = ?', (applicant_id,))
+    conn.execute('DELETE FROM applicants WHERE id = ?', (applicant_id,))
+    conn.commit()
+    conn.close()
+
+    log_action('applicant.delete', 'applicant', applicant_id, f'{name} removed from job {job_id}')
+    flash(f'{name} was permanently deleted.')
+    return redirect(url_for('admin_applicants', job_id=job_id))
+
+
 @app.route('/admin/job/<int:job_id>/applicant/<int:applicant_id>/document/<int:idx>')
 def admin_view_document(job_id, applicant_id, idx):
     # Documents are fetched by the server and shown only to logged-in staff,

@@ -301,6 +301,15 @@
                     🔄 Re-screen
                 </a>
                 {% endif %}
+                {% if session.get('role') == 'hrmo' %}
+                <form method="POST" action="/admin/job/{{ job.id }}/applicant/{{ a.id }}/delete"
+                      onsubmit="return confirm('Permanently delete {{ a.full_name }}? This removes the applicant and their documents from the database and cannot be undone.');">
+                    <button type="submit" class="btn btn-sm"
+                            style="width:100%; background:#a63833; color:#fff; border-color:#a63833;">
+                        🗑 Delete
+                    </button>
+                </form>
+                {% endif %}
             </div>
         </div>
     </div>
