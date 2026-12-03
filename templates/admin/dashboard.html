@@ -4,7 +4,12 @@
 
 {% block navbar %}
 {% from '_header.html' import site_header with context %}
-{{ site_header([('/admin', 'Dashboard'), ('/admin/job/new', '+ New Job'), ('/admin/logout', 'Logout')]) }}
+{% set nav_links = [('/admin', 'Dashboard'), ('/admin/job/new', '+ New Job')] %}
+{% if session.get('role') == 'hrmo' %}
+{% set nav_links = nav_links + [('/admin/site-content', 'Homepage Text')] %}
+{% endif %}
+{% set nav_links = nav_links + [('/admin/logout', 'Logout')] %}
+{{ site_header(nav_links) }}
 {% endblock %}
 
 {% block extra_style %}
@@ -154,18 +159,19 @@
             <h3>{{ job.title }}</h3>
             <div class="job-meta"><span style="display:inline-flex; align-items:center; gap:6px;">{{ icon('pin', 14) }} {{ job.campus }}</span></div>
             <div class="archive-date">Archived: {{ job.archived_at[:10] if job.archived_at else '' }}</div>
-            {% if session.get('role') == 'hrmo' %}
             <div class="job-actions">
+                <a href="/admin/job/{{ job.id }}/applicants" class="act act-maroon">{{ icon('users') }} Applicants</a>
+                {% if session.get('role') == 'hrmo' %}
                 <form method="POST" action="/admin/job/{{ job.id }}/restore"
                       onsubmit="return confirm('Restore this job posting?')">
-                    <button type="submit" class="act act-maroon">{{ icon('restore') }} Restore</button>
+                    <button type="submit" class="act act-gold">{{ icon('restore') }} Restore</button>
                 </form>
                 <form method="POST" action="/admin/job/{{ job.id }}/delete"
                       onsubmit="return confirm('Permanently delete this job posting? This cannot be undone.')">
                     <button type="submit" class="act act-red">{{ icon('trash') }} Delete</button>
                 </form>
+                {% endif %}
             </div>
-            {% endif %}
         </article>
         {% endfor %}
     </div>
