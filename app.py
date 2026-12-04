@@ -18,7 +18,8 @@ from exporter import export_qualified, export_all, export_applicant_list, export
 from ad_generator import generate_job_ad_image
 from cloudinary_uploader import upload_file
 from config import SECRET_KEY, CAMPUSES
-from auth import init_auth, log_action, is_locked_out, utcnow, LOCKOUT_MINUTES
+from auth import (init_auth, log_action, is_locked_out, utcnow, LOCKOUT_MINUTES,
+                  ROLE_HRMO, employment_status_for_role, can_access_job)
 from accounts import accounts
 from passwords import verify_password
 from doc_presets import PRESETS, DOC_HINTS, VALID_TYPES, DEFAULT_DOCS, LIST_KEYS
@@ -555,13 +556,28 @@ def admin_home():
     if 'admin' not in session:
         return redirect(url_for('admin_login'))
 
+    # A Recruitment Head sees only postings of their own employment type (Regular for
+    # Full-Time, Non-Regular for Part-Time). The Super Admin (employment_status_for_role
+    # returns None for hrmo) sees everything, both teams.
+    my_type = employment_status_for_role(session.get('role'))
+
     conn = get_db()
-    active_postings = conn.execute(
-        'SELECT * FROM job_postings WHERE archived_at IS NULL ORDER BY campus, title'
-    ).fetchall()
-    archived_postings = conn.execute(
-        'SELECT * FROM job_postings WHERE archived_at IS NOT NULL ORDER BY archived_at DESC'
-    ).fetchall()
+    if my_type is None:
+        active_postings = conn.execute(
+            'SELECT * FROM job_postings WHERE archived_at IS NULL ORDER BY campus, title'
+        ).fetchall()
+        archived_postings = conn.execute(
+            'SELECT * FROM job_postings WHERE archived_at IS NOT NULL ORDER BY archived_at DESC'
+        ).fetchall()
+    else:
+        active_postings = conn.execute(
+            'SELECT * FROM job_postings WHERE archived_at IS NULL AND employment_status = ? '
+            'ORDER BY campus, title', (my_type,)
+        ).fetchall()
+        archived_postings = conn.execute(
+            'SELECT * FROM job_postings WHERE archived_at IS NOT NULL AND employment_status = ? '
+            'ORDER BY archived_at DESC', (my_type,)
+        ).fetchall()
     conn.close()
 
     active_by_campus = {}
@@ -623,6 +639,11 @@ def admin_new_job():
     if 'admin' not in session:
         return redirect(url_for('admin_login'))
 
+    # A Recruitment Head can only ever create a posting of their own team's type — it's forced
+    # here server-side, not just hidden in the form, so a submitted field can't override it.
+    # None means unrestricted (the Super Admin), who picks the type from the form as before.
+    locked_type = employment_status_for_role(session.get('role'))
+
     if request.method == 'POST':
         required_docs = request.form.getlist('required_documents')
 
@@ -631,6 +652,8 @@ def admin_new_job():
         if 'mandatory_experience' in request.form: mandatory.append('experience')
         if 'mandatory_education' in request.form: mandatory.append('education')
         if 'mandatory_other' in request.form: mandatory.append('other')
+
+        employment_status = locked_type or clean_employment_status(request.form.get('employment_status'))
 
         conn = get_db()
         conn.execute('''
@@ -654,7 +677,7 @@ def admin_new_job():
             json.dumps(parse_extra_fields(request.form)),
             (request.form.get('training') or '').strip()[:500],
             json.dumps(parse_custom_qualifications(request.form)),
-            clean_employment_status(request.form.get('employment_status'))
+            employment_status
         ))
         conn.commit()
         conn.close()
@@ -664,7 +687,8 @@ def admin_new_job():
     lists = load_document_lists()
     return render_template('admin/job_form.html', job=None, campuses=CAMPUSES, mandatory=[],
                            presets={'academic': lists['academic'], 'non_academic': lists['non_academic']},
-                           default_docs=lists['custom'], extra_fields=[], custom_quals=[])
+                           default_docs=lists['custom'], extra_fields=[], custom_quals=[],
+                           locked_employment_status=locked_type)
 
 @app.route('/admin/job/<int:job_id>/edit', methods=['GET', 'POST'])
 def admin_edit_job(job_id):
@@ -678,6 +702,15 @@ def admin_edit_job(job_id):
     if not job:
         return "Job not found", 404
 
+    # A Recruitment Head can only open/edit a posting that belongs to their own team. This is
+    # the actual security boundary — the dashboard simply not listing the other team's jobs
+    # isn't enough on its own, since the job ID is still guessable in the URL.
+    my_role = session.get('role')
+    if not can_access_job(my_role, job['employment_status']):
+        flash('That job posting belongs to the other recruitment team.', 'error')
+        return redirect(url_for('admin_home'))
+    locked_type = employment_status_for_role(my_role)
+
     if request.method == 'POST':
         required_docs = request.form.getlist('required_documents')
 
@@ -686,6 +719,10 @@ def admin_edit_job(job_id):
         if 'mandatory_experience' in request.form: mandatory.append('experience')
         if 'mandatory_education' in request.form: mandatory.append('education')
         if 'mandatory_other' in request.form: mandatory.append('other')
+
+        # A head can't move a posting to the other team by editing the form — the type stays
+        # locked to their own. Only the Super Admin (locked_type is None) can change it.
+        employment_status = locked_type or clean_employment_status(request.form.get('employment_status'))
 
         conn = get_db()
         conn.execute('''
@@ -712,7 +749,7 @@ def admin_edit_job(job_id):
             json.dumps(parse_extra_fields(request.form)),
             (request.form.get('training') or '').strip()[:500],
             json.dumps(parse_custom_qualifications(request.form)),
-            clean_employment_status(request.form.get('employment_status')),
+            employment_status,
             job_id
         ))
         conn.commit()
@@ -727,7 +764,8 @@ def admin_edit_job(job_id):
                            mandatory=mandatory, campuses=CAMPUSES,
                            presets={'academic': lists['academic'], 'non_academic': lists['non_academic']},
                            default_docs=lists['custom'], extra_fields=load_extra_fields(job),
-                           custom_quals=load_custom_qualifications(job))
+                           custom_quals=load_custom_qualifications(job),
+                           locked_employment_status=locked_type)
 
 @app.route('/admin/document-types/add', methods=['POST'])
 def admin_document_type_add():
@@ -806,6 +844,11 @@ def admin_delete_job(job_id):
         conn.close()
         return "Job not found", 404
 
+    if not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        flash('That job posting belongs to the other recruitment team.', 'error')
+        return redirect(url_for('admin_home'))
+
     if job['archived_at']:
         archived_date = datetime.fromisoformat(str(job['archived_at']))
         six_months_ago = datetime.now() - timedelta(days=180)
@@ -836,6 +879,15 @@ def admin_restore_job(job_id):
         return redirect(url_for('admin_login'))
 
     conn = get_db()
+    job = conn.execute('SELECT * FROM job_postings WHERE id = ?', (job_id,)).fetchone()
+    if not job:
+        conn.close()
+        return "Job not found", 404
+    if not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        flash('That job posting belongs to the other recruitment team.', 'error')
+        return redirect(url_for('admin_home'))
+
     conn.execute('UPDATE job_postings SET archived_at = NULL WHERE id = ?', (job_id,))
     conn.commit()
     conn.close()

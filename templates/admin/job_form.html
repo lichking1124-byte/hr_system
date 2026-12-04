@@ -152,11 +152,18 @@
                 </div>
                 <div class="field">
                     <label>Employment Status</label>
+                    {% if locked_employment_status %}
+                    <input type="hidden" name="employment_status" value="{{ locked_employment_status }}">
+                    <input type="text" disabled
+                           value="{{ 'Regular (Full-Time)' if locked_employment_status == 'regular' else 'Non-Regular (Part-Time)' }}">
+                    <div class="field-hint">Postings you create always go to your own recruitment team.</div>
+                    {% else %}
                     <select name="employment_status">
                         <option value="" {% if not job or not job.employment_status %}selected{% endif %}>Not set</option>
                         <option value="regular" {% if job and job.employment_status == 'regular' %}selected{% endif %}>Regular</option>
                         <option value="non_regular" {% if job and job.employment_status == 'non_regular' %}selected{% endif %}>Non-Regular</option>
                     </select>
+                    {% endif %}
                 </div>
                 <div class="field">
                     <label>Application Deadline</label>
