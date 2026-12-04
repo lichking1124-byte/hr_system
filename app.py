@@ -901,6 +901,12 @@ def admin_applicants(job_id):
 
     conn = get_db()
     job = conn.execute('SELECT * FROM job_postings WHERE id = ?', (job_id,)).fetchone()
+    if not job:
+        conn.close()
+        return "Job not found", 404
+    if not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return _forbidden_job_page()
     applicants = conn.execute(
         'SELECT * FROM applicants WHERE job_id = ? ORDER BY applied_at DESC', (job_id,)
     ).fetchall()
@@ -921,6 +927,20 @@ def admin_applicants(job_id):
                            drive_ready=bool(google_client_id() and drive['id']), drive_folder=drive,
                            google_client_id=google_client_id(),
                            position_folder=_position_folder_name(dict(job)))
+
+def _forbidden_job_page():
+    """For a page the viewer would normally land on — send them back to the dashboard with an
+    explanation, rather than a bare 403."""
+    flash('That job posting belongs to the other recruitment team.', 'error')
+    return redirect(url_for('admin_home'))
+
+
+def _forbidden_job_file():
+    """For a file/image/JSON endpoint (document viewer, poster image, Excel export, document
+    manifest) — a plain 403 is more appropriate than a redirect, since these aren't navigated
+    to directly."""
+    return "That job posting belongs to the other recruitment team.", 403
+
 
 STATUS_LABELS = {'qualified': 'Qualified', 'under_review': 'Under review', 'unqualified': 'Disqualified'}
 
@@ -977,6 +997,12 @@ def admin_applicant_detail(job_id, applicant_id):
 
     conn = get_db()
     job = conn.execute('SELECT * FROM job_postings WHERE id = ?', (job_id,)).fetchone()
+    if not job:
+        conn.close()
+        return "Job not found", 404
+    if not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return _forbidden_job_page()
     applicant = conn.execute(
         'SELECT * FROM applicants WHERE id = ? AND job_id = ?', (applicant_id, job_id)
     ).fetchone()
@@ -1088,6 +1114,10 @@ def admin_view_document(job_id, applicant_id, idx):
         return redirect(url_for('admin_login'))
 
     conn = get_db()
+    job = conn.execute('SELECT employment_status FROM job_postings WHERE id = ?', (job_id,)).fetchone()
+    if not job or not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return _forbidden_job_file()
     applicant = conn.execute(
         'SELECT * FROM applicants WHERE id = ? AND job_id = ?', (applicant_id, job_id)
     ).fetchone()
@@ -1313,6 +1343,12 @@ def admin_screen(job_id):
 
     conn = get_db()
     job = conn.execute('SELECT * FROM job_postings WHERE id = ?', (job_id,)).fetchone()
+    if not job:
+        conn.close()
+        return "Job not found", 404
+    if not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return _forbidden_job_page()
     applicants = conn.execute(
         'SELECT * FROM applicants WHERE job_id = ? AND is_screened = 0', (job_id,)
     ).fetchall()
@@ -1332,6 +1368,12 @@ def admin_rescreen_all(job_id):
 
     conn = get_db()
     job = conn.execute('SELECT * FROM job_postings WHERE id = ?', (job_id,)).fetchone()
+    if not job:
+        conn.close()
+        return "Job not found", 404
+    if not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return _forbidden_job_page()
     applicants = conn.execute(
         'SELECT * FROM applicants WHERE job_id = ?', (job_id,)
     ).fetchall()
@@ -1358,6 +1400,9 @@ def admin_rescreen_one(job_id, applicant_id):
     if not job or not applicant:
         conn.close()
         return "Not found", 404
+    if not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return _forbidden_job_page()
 
     job_specs = build_job_specs(job)
     try:
@@ -1386,6 +1431,9 @@ def admin_reread_one(job_id, applicant_id):
     if not job or not applicant:
         conn.close()
         return "Not found", 404
+    if not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return _forbidden_job_page()
 
     try:
         how = screen_one_applicant(conn, applicant, build_job_specs(job), force_reread=True)
@@ -1424,6 +1472,9 @@ def admin_hr_decide(job_id, applicant_id):
         conn.close()
         flash('Screen this applicant first, then record the HR decision.')
         return back
+    if not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return _forbidden_job_page()
 
     old_status = applicant['screening_result']
     if old_status == decision:
@@ -1477,6 +1528,9 @@ def admin_hr_undo(job_id, applicant_id):
         conn.close()
         flash('This applicant has no HR decision to undo.')
         return back
+    if not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return _forbidden_job_page()
 
     previous = applicant['hr_decision']
     conn.execute('''
@@ -1509,6 +1563,8 @@ def admin_generate_ad(job_id):
 
     if not job:
         return "Job not found", 404
+    if not can_access_job(session.get('role'), job['employment_status']):
+        return _forbidden_job_page()
 
     return render_template('admin/ad_result.html', job=dict(job))
 
@@ -1525,6 +1581,8 @@ def admin_ad_image(job_id):
 
     if not job:
         return "Job not found", 404
+    if not can_access_job(session.get('role'), job['employment_status']):
+        return _forbidden_job_file()
 
     job = dict(job)
     buf = generate_job_ad_image(job)
@@ -1542,6 +1600,10 @@ def download_applicant_documents(job_id, applicant_id):
     from io import BytesIO
 
     conn = get_db()
+    job = conn.execute('SELECT employment_status FROM job_postings WHERE id = ?', (job_id,)).fetchone()
+    if not job or not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return _forbidden_job_file()
     applicant = conn.execute('SELECT * FROM applicants WHERE id = ? AND job_id = ?',
                             (applicant_id, job_id)).fetchone()
     docs = conn.execute('SELECT * FROM applicant_documents WHERE applicant_id = ? AND replaced_at IS NULL',
@@ -1578,6 +1640,12 @@ def download_all_documents(job_id):
 
     conn = get_db()
     job = conn.execute('SELECT * FROM job_postings WHERE id = ?', (job_id,)).fetchone()
+    if not job:
+        conn.close()
+        return "Job not found", 404
+    if not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return _forbidden_job_file()
     applicants = conn.execute('SELECT * FROM applicants WHERE job_id = ?', (job_id,)).fetchall()
     conn.close()
 
@@ -1614,6 +1682,12 @@ def download_qualified(job_id):
 
     conn = get_db()
     job = conn.execute('SELECT * FROM job_postings WHERE id = ?', (job_id,)).fetchone()
+    if not job:
+        conn.close()
+        return "Job not found", 404
+    if not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return _forbidden_job_file()
     applicants = conn.execute(
         "SELECT * FROM applicants WHERE job_id = ? AND screening_result = 'qualified'",
         (job_id,)
@@ -1637,6 +1711,12 @@ def download_all(job_id):
 
     conn = get_db()
     job = conn.execute('SELECT * FROM job_postings WHERE id = ?', (job_id,)).fetchone()
+    if not job:
+        conn.close()
+        return "Job not found", 404
+    if not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return _forbidden_job_file()
     applicants = conn.execute(
         'SELECT * FROM applicants WHERE job_id = ? AND is_screened = 1',
         (job_id,)
@@ -1668,6 +1748,9 @@ def download_applicant_list(job_id):
     if not job:
         conn.close()
         return "Job not found", 404
+    if not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return _forbidden_job_file()
     applicants = conn.execute(
         'SELECT * FROM applicants WHERE job_id = ? ORDER BY applied_at, id', (job_id,)
     ).fetchall()
@@ -1690,10 +1773,20 @@ def download_applicants_by_position():
     if 'admin' not in session:
         return redirect(url_for('admin_login'))
 
+    # A Recruitment Head's "all open positions" workbook only ever includes their own team's
+    # postings — the Super Admin's includes every open position, both teams.
+    my_type = employment_status_for_role(session.get('role'))
+
     conn = get_db()
-    jobs = conn.execute(
-        'SELECT * FROM job_postings WHERE is_active = 1 AND archived_at IS NULL ORDER BY campus, title'
-    ).fetchall()
+    if my_type is None:
+        jobs = conn.execute(
+            'SELECT * FROM job_postings WHERE is_active = 1 AND archived_at IS NULL ORDER BY campus, title'
+        ).fetchall()
+    else:
+        jobs = conn.execute(
+            'SELECT * FROM job_postings WHERE is_active = 1 AND archived_at IS NULL '
+            'AND employment_status = ? ORDER BY campus, title', (my_type,)
+        ).fetchall()
     groups, total = [], 0
     for job in jobs:
         apps = conn.execute(
@@ -1883,6 +1976,9 @@ def admin_drive_manifest(job_id):
     if not job:
         conn.close()
         return jsonify(ok=False, error='Position not found.'), 404
+    if not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return jsonify(ok=False, error='That job posting belongs to the other recruitment team.'), 403
     if only:
         applicants = conn.execute('SELECT * FROM applicants WHERE id = ? AND job_id = ?', (only, job_id)).fetchall()
     else:
@@ -1911,6 +2007,10 @@ def admin_raw_document(job_id, applicant_id, idx):
     if 'admin' not in session:
         return "Please log in again.", 401
     conn = get_db()
+    job = conn.execute('SELECT employment_status FROM job_postings WHERE id = ?', (job_id,)).fetchone()
+    if not job or not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return _forbidden_job_file()
     applicant = conn.execute('SELECT id FROM applicants WHERE id = ? AND job_id = ?', (applicant_id, job_id)).fetchone()
     docs = _applicant_documents(conn, applicant_id) if applicant else []
     conn.close()
