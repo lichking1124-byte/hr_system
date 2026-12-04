@@ -25,9 +25,9 @@
 .inline-form input { flex: 1; border-radius: 7px; border-color: #cfc7bf; }
 .hint { font-size: 12.5px; color: #8f857d; margin-top: 8px; line-height: 1.5; }
 .folder-now { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
-#check-msg { margin-top: 12px; padding: 10px 14px; border-radius: 7px; font-size: 14px; display: none; }
-#check-msg.error { display: block; background: #fdf1f0; border: 1px solid #e6beba; color: #a63833; }
-#check-msg.info { display: block; background: #fffbea; border: 1px solid #e5d99e; color: #725b29; }
+.check-msg { margin-top: 12px; padding: 10px 14px; border-radius: 7px; font-size: 14px; display: none; }
+.check-msg.error { display: block; background: #fdf1f0; border: 1px solid #e6beba; color: #a63833; }
+.check-msg.info { display: block; background: #fffbea; border: 1px solid #e5d99e; color: #725b29; }
 @media (max-width: 640px) { .form-panel { padding: 22px 18px; } .inline-form { flex-direction: column; } }
 {% endblock %}
 
@@ -35,7 +35,11 @@
 <div class="form-wrap">
     <div class="page-header">
         <h1>Google Drive</h1>
-        <p>Choose a Drive folder, so HR can send downloads there instead of to the computer</p>
+        {% if panels|length > 1 %}
+        <p>Each recruitment team sends its downloads to its own Drive folder. Choose a folder for each team below.</p>
+        {% else %}
+        <p>Choose a Drive folder for your team, so downloads go there instead of to the computer</p>
+        {% endif %}
     </div>
 
     <section class="form-panel">
@@ -57,20 +61,22 @@
         {% endif %}
     </section>
 
-    <section class="form-panel">
+    {% for p in panels %}
+    <section class="form-panel" data-drive-panel data-type="{{ p.type }}">
         <div class="panel-title">
-            <h2>Drive folder</h2>
-            <p>One folder for the whole office. Inside it the system creates a folder for each position, and a folder for each applicant's documents.</p>
+            <h2>{{ p.label }} Drive Folder</h2>
+            <p>Inside it the system creates a folder for each of {{ p.label|lower }}'s positions, and a folder for each applicant's documents.</p>
         </div>
 
-        {% if folder.id %}
+        {% if p.folder.id %}
         <div class="folder-now">
             <div>
                 <span class="status-pill ok">In use</span>
-                <strong style="margin-left:8px;">{{ folder.name }}</strong>
-                {% if folder.link %}<div class="hint"><a href="{{ folder.link }}" target="_blank" rel="noopener" style="color:var(--plum); font-weight:600;">Open in Google Drive</a></div>{% endif %}
+                <strong style="margin-left:8px;">{{ p.folder.name }}</strong>
+                {% if p.folder.link %}<div class="hint"><a href="{{ p.folder.link }}" target="_blank" rel="noopener" style="color:var(--plum); font-weight:600;">Open in Google Drive</a></div>{% endif %}
             </div>
-            <form method="POST" onsubmit="return confirm('Stop using this folder? Downloads will go to the computer again.');">
+            <form method="POST" onsubmit="return confirm('Stop using this folder? Downloads for {{ p.label }} will go to the computer again.');">
+                <input type="hidden" name="type" value="{{ p.type }}">
                 <button type="submit" class="btn btn-danger btn-sm">Remove folder</button>
             </form>
         </div>
@@ -80,54 +86,61 @@
         <label style="margin-top:0; font-weight:700; font-size:13px;">Folder link</label>
         {% endif %}
         <div class="inline-form">
-            <input type="text" id="folder-link" placeholder="https://drive.google.com/drive/folders/…" {% if not google_client_id %}disabled{% endif %}>
-            <button type="button" id="check-btn" class="btn btn-gold" {% if not google_client_id %}disabled{% endif %}>Save and check</button>
+            <input type="text" class="folder-link" placeholder="https://drive.google.com/drive/folders/…" {% if not google_client_id %}disabled{% endif %}>
+            <button type="button" class="check-btn btn btn-gold" {% if not google_client_id %}disabled{% endif %}>Save and check</button>
         </div>
         <div class="hint">Open the folder in Google Drive and copy its link from the browser. A Google sign-in pop-up will open so the folder can be checked. Sign in with the Google account that owns the folder (or can edit it).</div>
-        <div id="check-msg" role="status" aria-live="polite"></div>
+        <div class="check-msg" role="status" aria-live="polite"></div>
     </section>
+    {% endfor %}
 
     <section class="form-panel">
         <div class="panel-title"><h2>How it is used</h2></div>
         <ul class="steps" style="margin-top:0;">
-            <li>On a position's applicants page, choose <strong>Google Drive</strong> in "Save downloads to".</li>
+            <li>On a position's applicants page, choose <strong>Google Drive</strong> in "Save downloads to". The folder used is always the one bound to that position's own team.</li>
             <li>Click any download button. A Google sign-in pop-up may open the first time. Allow pop-ups for this site if it is blocked.</li>
             <li>The Excel lists are saved in that position's folder. The documents are saved in one folder per applicant.</li>
             <li>Keep the page open while documents are saved. If you stop, click the button again and the files already in Drive are skipped.</li>
             <li>Every save is written to the audit log.</li>
         </ul>
-        <p class="hint">Applicant documents contain personal data. Keep the Drive folder shared only with the HR staff who need it.</p>
+        <p class="hint">Applicant documents contain personal data. Keep each Drive folder shared only with the HR staff on that team who need it.</p>
     </section>
 </div>
 
 <script src="/static/drive_save.js"></script>
 <script>
 (function () {
-    var btn = document.getElementById('check-btn');
-    var input = document.getElementById('folder-link');
-    var msg = document.getElementById('check-msg');
-    if (!btn || !window.DriveSave) { return; }
-    DriveSave.configure({ clientId: {{ google_client_id|tojson }}, folderId: '' });
+    if (!window.DriveSave) { return; }
+    var clientId = {{ google_client_id|tojson }};
     DriveSave.preload();
 
-    function say(text, kind) { msg.textContent = text; msg.className = kind; }
+    Array.prototype.slice.call(document.querySelectorAll('[data-drive-panel]')).forEach(function (panel) {
+        var type = panel.getAttribute('data-type');
+        var btn = panel.querySelector('.check-btn');
+        var input = panel.querySelector('.folder-link');
+        var msg = panel.querySelector('.check-msg');
+        if (!btn) { return; }
 
-    btn.addEventListener('click', function () {
-        var id = DriveSave.parseFolderId(input.value);
-        if (!id) { say('Paste the link of a Google Drive folder.', 'error'); return; }
-        btn.disabled = true;
-        say('Opening the Google sign-in…', 'info');
-        DriveSave.checkFolder(id).then(function (f) {
-            say('Folder found: ' + f.name + '. Saving…', 'info');
-            return fetch('/admin/drive/save', {
-                method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ folder_id: f.id, name: f.name })
-            }).then(function (r) { return r.json().then(function (j) { if (!j.ok) { throw new Error(j.error || 'Could not save the folder.'); } }); });
-        }).then(function () {
-            window.location.reload();
-        }).catch(function (err) {
-            say((err && err.message) || 'Something went wrong. Please try again.', 'error');
-            btn.disabled = false;
+        function say(text, kind) { msg.textContent = text; msg.className = 'check-msg ' + kind; }
+
+        btn.addEventListener('click', function () {
+            DriveSave.configure({ clientId: clientId, folderId: '' });
+            var id = DriveSave.parseFolderId(input.value);
+            if (!id) { say('Paste the link of a Google Drive folder.', 'error'); return; }
+            btn.disabled = true;
+            say('Opening the Google sign-in…', 'info');
+            DriveSave.checkFolder(id).then(function (f) {
+                say('Folder found: ' + f.name + '. Saving…', 'info');
+                return fetch('/admin/drive/save', {
+                    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ type: type, folder_id: f.id, name: f.name })
+                }).then(function (r) { return r.json().then(function (j) { if (!j.ok) { throw new Error(j.error || 'Could not save the folder.'); } }); });
+            }).then(function () {
+                window.location.reload();
+            }).catch(function (err) {
+                say((err && err.message) || 'Something went wrong. Please try again.', 'error');
+                btn.disabled = false;
+            });
         });
     });
 })();

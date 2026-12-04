@@ -922,7 +922,9 @@ def admin_applicants(job_id):
                 related_map[a['id']] = {'same_position': same, 'other_positions': len(links) - same}
     conn.close()
 
-    drive = get_drive_settings()
+    # Whichever Drive folder is bound to THIS posting's own team — not a single office-wide
+    # folder. A posting with no employment_status set yet has no bound folder at all.
+    drive = get_drive_settings(job['employment_status'])
     return render_template('admin/applicants.html', job=job, applicants=applicants, related_map=related_map,
                            drive_ready=bool(google_client_id() and drive['id']), drive_folder=drive,
                            google_client_id=google_client_id(),
@@ -1810,8 +1812,24 @@ def download_applicants_by_position():
 # The saving happens in HR's own browser: HR signs in to Google in a pop-up, and the browser uploads straight
 # into the Drive folder. The server never holds a Google password or key. It only (1) remembers the folder HR
 # chose, (2) hands the browser the list of files to save, and (3) records what was saved in the audit log.
-DRIVE_KEYS = ('gdrive_folder_id', 'gdrive_folder_name', 'gdrive_folder_link')
 DRIVE_ID_OK = re.compile(r'^[A-Za-z0-9_-]{10,}$')
+
+# Two separate Drive folders — one per recruitment team — rather than one office-wide folder.
+# A posting with no employment_status set yet isn't in either team's hands, so it has no key
+# and no bound folder (treated the same as "not set up").
+DRIVE_TYPES = ('regular', 'non_regular')
+DRIVE_TYPE_LABELS = {'regular': 'Full-Time', 'non_regular': 'Part-Time'}
+
+
+def _drive_keys(employment_status):
+    return tuple(f'gdrive_folder_{field}_{employment_status}' for field in ('id', 'name', 'link'))
+
+
+def drive_scopes_for_role(role):
+    """Which Drive folder type(s) this session's role may view/manage. The Super Admin can
+    manage both teams' folders; a head only their own."""
+    limit = employment_status_for_role(role)
+    return list(DRIVE_TYPES) if limit is None else [limit]
 
 
 def google_client_id():
@@ -1826,15 +1844,23 @@ def drive_safe_name(text, default='Untitled', limit=100):
     return (name[:limit].strip(' .')) or default
 
 
-def get_drive_settings():
-    """The office Drive folder HR chose: {'id', 'name', 'link'} (empty strings when none)."""
+def get_drive_settings(employment_status):
+    """The Drive folder bound to one recruitment team ('regular' or 'non_regular'):
+    {'id', 'name', 'link'} (empty strings when none, including when employment_status isn't
+    a valid team — e.g. a posting nobody has assigned to a team yet)."""
     out = {'id': '', 'name': '', 'link': ''}
+    if employment_status not in DRIVE_TYPES:
+        return out
     try:
         conn = get_db()
-        rows = conn.execute('SELECT key, value FROM app_settings WHERE key IN (?, ?, ?)', DRIVE_KEYS).fetchall()
+        keys = _drive_keys(employment_status)   # (id_key, name_key, link_key), in that order
+        key_to_field = dict(zip(keys, ('id', 'name', 'link')))
+        rows = conn.execute('SELECT key, value FROM app_settings WHERE key IN (?, ?, ?)', keys).fetchall()
         conn.close()
         for r in rows:
-            out[r['key'].replace('gdrive_folder_', '')] = r['value'] or ''
+            field = key_to_field.get(r['key'])
+            if field:
+                out[field] = r['value'] or ''
     except Exception as e:
         print(f"Reading the Drive settings failed: {e}")
     if out['id'] and DRIVE_ID_OK.match(out['id']):
@@ -1844,9 +1870,11 @@ def get_drive_settings():
     return out
 
 
-def set_drive_settings(folder_id, name, link):
+def set_drive_settings(employment_status, folder_id, name, link):
+    if employment_status not in DRIVE_TYPES:
+        return
     conn = get_db()
-    for key, value in zip(DRIVE_KEYS, (folder_id, name, link)):
+    for key, value in zip(_drive_keys(employment_status), (folder_id, name, link)):
         conn.execute('INSERT INTO app_settings (key, value) VALUES (?, ?) '
                      'ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value RETURNING key', (key, value))
     conn.commit()
@@ -1931,36 +1959,46 @@ def _drive_doc_name(doc):
 
 @app.route('/admin/drive', methods=['GET', 'POST'])
 def admin_drive_settings():
-    """Where the office's Google Drive folder is chosen. HRMO only."""
+    """Where each recruitment team's Google Drive folder is chosen. The Super Admin sees and
+    manages both teams' folders here; a head sees and manages only their own."""
     if 'admin' not in session:
         return redirect(url_for('admin_login'))
-    if session.get('role') != 'hrmo':
-        flash('Only the HRMO administrator can change the Google Drive settings.', 'error')
-        return redirect(url_for('admin_home'))
+
+    scopes = drive_scopes_for_role(session.get('role'))
 
     if request.method == 'POST':          # only "remove the folder" is posted as a normal form
-        set_drive_settings('', '', '')
-        log_action('drive.settings', 'settings', 'gdrive', 'Google Drive folder removed')
-        flash('The Google Drive folder was removed. Downloads will go to the computer.')
+        status = request.form.get('type', '')
+        if status not in scopes:
+            flash('You can only manage your own team\'s Google Drive folder.', 'error')
+            return redirect(url_for('admin_drive_settings'))
+        set_drive_settings(status, '', '', '')
+        log_action('drive.settings', 'settings', f'gdrive_{status}',
+                   f'{DRIVE_TYPE_LABELS[status]} Google Drive folder removed')
+        flash(f'The {DRIVE_TYPE_LABELS[status]} Google Drive folder was removed. Downloads will go to the computer.')
         return redirect(url_for('admin_drive_settings'))
 
+    panels = [{'type': s, 'label': DRIVE_TYPE_LABELS[s], 'folder': get_drive_settings(s)} for s in scopes]
     return render_template('admin/drive_settings.html', google_client_id=google_client_id(),
-                           folder=get_drive_settings(), origin=request.host_url.rstrip('/'))
+                           panels=panels, origin=request.host_url.rstrip('/'))
 
 
 @app.route('/admin/drive/save', methods=['POST'])
 def admin_drive_save():
     """Called by the settings page after the browser has checked the folder with Google."""
-    if 'admin' not in session or session.get('role') != 'hrmo':
-        return jsonify(ok=False, error='Only the HRMO administrator can do this.'), 403
+    if 'admin' not in session:
+        return jsonify(ok=False, error='Please log in again.'), 401
+    scopes = drive_scopes_for_role(session.get('role'))
     data = request.get_json(silent=True) or {}
+    status = str(data.get('type', ''))
+    if status not in scopes:
+        return jsonify(ok=False, error="You can only manage your own team's Google Drive folder."), 403
     folder_id = str(data.get('folder_id', '')).strip()
     name = re.sub(r'\s+', ' ', str(data.get('name', '')).strip())[:200]
     if not DRIVE_ID_OK.match(folder_id) or not name:
         return jsonify(ok=False, error='That does not look like a Google Drive folder.'), 400
-    set_drive_settings(folder_id, name, f'https://drive.google.com/drive/folders/{folder_id}')
-    log_action('drive.settings', 'settings', 'gdrive', f'folder set to {name}')
-    flash(f'Connected to the Google Drive folder "{name}".')
+    set_drive_settings(status, folder_id, name, f'https://drive.google.com/drive/folders/{folder_id}')
+    log_action('drive.settings', 'settings', f'gdrive_{status}', f'{DRIVE_TYPE_LABELS[status]} folder set to {name}')
+    flash(f'Connected the {DRIVE_TYPE_LABELS[status]} team to the Google Drive folder "{name}".')
     return jsonify(ok=True)
 
 
