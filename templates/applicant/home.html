@@ -100,6 +100,17 @@
 .job-link small { display: block; font-weight: 400; color: #6b7280; font-size: 12px; margin-top: 2px; }
 .job-link .go { color: var(--plum); font-weight: 700; flex-shrink: 0; }
 .no-jobs { color: #9ca3af; font-size: 14px; padding: 6px 0; }
+
+/* ── Employment-type filter ── */
+.type-filter { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 24px; }
+.type-btn {
+    padding: 8px 18px; border-radius: 999px; border: 1px solid var(--line);
+    background: #fff; color: var(--plum-light);
+    font-family: var(--font-body); font-size: 14px; font-weight: 600; cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.type-btn:hover { border-color: var(--gold); color: var(--plum); }
+.type-btn[aria-pressed="true"] { background: var(--plum); border-color: var(--plum); color: #fff; }
 {% endblock %}
 
 {% block hero %}
@@ -137,6 +148,12 @@
 <div id="campuses" class="eyebrow"><i></i><span>Select a Campus</span></div>
 <h2 class="section-head">BulSU Campuses &amp; Open Positions</h2>
 
+<div class="type-filter" role="group" aria-label="Filter by employment type">
+    <button type="button" class="type-btn" data-type="all" aria-pressed="true">All Positions</button>
+    <button type="button" class="type-btn" data-type="regular" aria-pressed="false">Full-Time</button>
+    <button type="button" class="type-btn" data-type="non_regular" aria-pressed="false">Part-Time</button>
+</div>
+
 <div class="campus-grid">
     {% for campus, jobs in jobs_by_campus.items() %}
     {% set c = info.get(campus, ('Campus', campus, 'Bulacan', 'default')) %}
@@ -154,13 +171,14 @@
             <div class="campus-city">{{ c[2] }}</div>
             {% if jobs %}
                 {% for job in jobs %}
-                <a href="/job/{{ job.id }}" class="job-link">
+                <a href="/job/{{ job.id }}" class="job-link" data-type="{{ job.employment_status or '' }}">
                     <span>{{ job.title }}
                         {% if job.education %}<small>🎓 {{ job.education }}</small>{% endif %}
                     </span>
                     <span class="go">→</span>
                 </a>
                 {% endfor %}
+                <p class="no-jobs filtered-empty" hidden>No openings here match this filter.</p>
             {% else %}
                 <p class="no-jobs">No current openings for this campus.</p>
             {% endif %}
@@ -168,4 +186,39 @@
     </div>
     {% endfor %}
 </div>
+
+<script>
+(function () {
+    var buttons = Array.prototype.slice.call(document.querySelectorAll('.type-btn'));
+    var cards = Array.prototype.slice.call(document.querySelectorAll('.campus-card'));
+
+    function apply(type) {
+        cards.forEach(function (card) {
+            var links = Array.prototype.slice.call(card.querySelectorAll('.job-link'));
+            if (!links.length) { return; }   // campus had no openings at all — nothing to filter
+            var visible = 0;
+            links.forEach(function (a) {
+                var show = (type === 'all') || (a.getAttribute('data-type') === type);
+                a.hidden = !show;
+                if (show) { visible += 1; }
+            });
+            var slot = card.querySelector('.slots');
+            if (slot) {
+                slot.textContent = visible + ' Open Position' + (visible === 1 ? '' : 's');
+                slot.classList.toggle('none', visible === 0);
+            }
+            var empty = card.querySelector('.filtered-empty');
+            if (empty) { empty.hidden = visible !== 0; }
+        });
+    }
+
+    buttons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            buttons.forEach(function (b) { b.setAttribute('aria-pressed', 'false'); });
+            btn.setAttribute('aria-pressed', 'true');
+            apply(btn.getAttribute('data-type'));
+        });
+    });
+})();
+</script>
 {% endblock %}
