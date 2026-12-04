@@ -8,18 +8,50 @@ from flask import request, session, redirect, url_for, flash, g, render_template
 import database
 
 # ── Roles ───────────────────────────────────────────────────────────────
-ROLE_HRMO = "hrmo"        # HRMO Administrator: full access
-ROLE_HRMPSB = "hrmpsb"    # HRMPSB Member: reviews applicants, no administration
-ROLES = {ROLE_HRMO: "HRMO Administrator", ROLE_HRMPSB: "HRMPSB Member"}
-
-# Default-deny for HRMPSB: only these endpoints are open to them.
-# (HRMO may access everything; any new /admin endpoint is HRMO-only until listed here.)
-HRMPSB_ALLOWED = {
-    "admin_home", "admin_logout", "admin_applicants",
-    "download_applicant_documents", "download_all_documents",
-    "download_qualified", "download_all",
-    "accounts.account",
+ROLE_HRMO = "hrmo"            # HRMO Administrator / Super Admin: full access, both teams
+ROLE_FULLTIME = "hr_fulltime"  # Full-Time Recruitment Head: manages Regular postings only
+ROLE_PARTTIME = "hr_parttime"  # Part-Time Recruitment Head: manages Non-Regular postings only
+ROLES = {
+    ROLE_HRMO: "HRMO Administrator (Super Admin)",
+    ROLE_FULLTIME: "Full-Time Recruitment Head",
+    ROLE_PARTTIME: "Part-Time Recruitment Head",
 }
+
+# Which job_postings.employment_status value each head role is limited to. hrmo isn't in this
+# map at all, which is what employment_status_for_role() and can_access_job() treat as
+# "no restriction" (Super Admin sees both teams).
+ROLE_EMPLOYMENT_STATUS = {
+    ROLE_FULLTIME: "regular",
+    ROLE_PARTTIME: "non_regular",
+}
+
+
+def employment_status_for_role(role):
+    """The single employment_status value this role is confined to, or None if the role isn't
+    confined at all (the Super Admin)."""
+    return ROLE_EMPLOYMENT_STATUS.get(role)
+
+
+def can_access_job(role, job_employment_status):
+    """Whether a session with this role may see or manage a job posting that has this
+    employment_status. The Super Admin can access any job. A head can access only a job of
+    their own type — a job with no employment_status set yet belongs to neither team, so only
+    the Super Admin can see or claim it."""
+    limit = employment_status_for_role(role)
+    if limit is None:
+        return True
+    return job_employment_status == limit
+
+
+# Endpoints reserved for the Super Admin: office-wide settings that aren't scoped to one
+# recruitment team. Both head roles can reach every other /admin endpoint — the data they see
+# within those endpoints is filtered by employment_status (via can_access_job and the
+# per-route queries), not by blocking the endpoint outright.
+HRMO_ONLY_ENDPOINTS = {
+    "admin_site_content",
+    "accounts.audit",
+}
+
 # Reachable while a forced password change is pending
 PASSWORD_CHANGE_ALLOWED = {"accounts.account", "admin_logout", "static"}
 
@@ -149,10 +181,10 @@ def init_auth(app):
 
         if user["role"] == ROLE_HRMO or ep is None:
             return None
-        if ep in HRMPSB_ALLOWED:
-            return None
-        log_action("auth.access_denied", details=f"{request.method} {request.path}")
-        return render_template("admin/forbidden.html"), 403
+        if ep in HRMO_ONLY_ENDPOINTS:
+            log_action("auth.access_denied", details=f"{request.method} {request.path}")
+            return render_template("admin/forbidden.html"), 403
+        return None
 
     @app.after_request
     def after(resp):

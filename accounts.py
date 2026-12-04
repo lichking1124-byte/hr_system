@@ -5,12 +5,23 @@ import secrets
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session
 
 import database
-from auth import ROLES, ROLE_HRMO, log_action, utcnow
+from auth import ROLES, ROLE_HRMO, ROLE_FULLTIME, ROLE_PARTTIME, log_action, utcnow
 from passwords import hash_password, verify_password, password_problem
 
 accounts = Blueprint("accounts", __name__)
 
 USERNAME_RE = re.compile(r"^[a-z0-9._-]{3,30}$")
+
+
+def _role_scope_for(session_role):
+    """Which roles the current session may create accounts for, or manage existing accounts
+    of. The Super Admin manages every role; a Recruitment Head manages only their own team —
+    they can't see, create, or touch accounts on the other team or a Super Admin account."""
+    if session_role == ROLE_HRMO:
+        return set(ROLES.keys())
+    if session_role in (ROLE_FULLTIME, ROLE_PARTTIME):
+        return {session_role}
+    return set()
 
 
 def _active_hrmo_count(conn, excluding_id=None):
@@ -30,6 +41,9 @@ def _temp_password():
 @accounts.route("/admin/users", methods=["GET", "POST"])
 def users():
     conn = database.get_db()
+    my_role = session.get("role")
+    allowed_roles = _role_scope_for(my_role)
+
     if request.method == "POST":
         username = request.form.get("username", "").strip().lower()
         full_name = request.form.get("full_name", "").strip()
@@ -38,7 +52,7 @@ def users():
             flash("Username must be 3–30 characters: lowercase letters, numbers, dot, dash or underscore.")
         elif not full_name:
             flash("Full name is required.")
-        elif role not in ROLES:
+        elif role not in allowed_roles:
             flash("Please choose a valid role.")
         elif conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone():
             flash("That username is already taken.")
@@ -55,11 +69,22 @@ def users():
         conn.close()
         return redirect(url_for("accounts.users"))
 
-    rows = conn.execute(
-        "SELECT id, username, full_name, role, is_active, last_login, created_at FROM admin_users ORDER BY username"
-    ).fetchall()
+    if my_role == ROLE_HRMO:
+        rows = conn.execute(
+            "SELECT id, username, full_name, role, is_active, last_login, created_at FROM admin_users ORDER BY username"
+        ).fetchall()
+    else:
+        # A Recruitment Head only ever sees accounts on their own team — not the other team's,
+        # and not the Super Admin's.
+        placeholders = ",".join("?" * len(allowed_roles))
+        rows = conn.execute(
+            f"SELECT id, username, full_name, role, is_active, last_login, created_at FROM admin_users "
+            f"WHERE role IN ({placeholders}) ORDER BY username",
+            tuple(allowed_roles),
+        ).fetchall()
     conn.close()
-    return render_template("admin/users.html", users=rows)
+    return render_template("admin/users.html", users=rows, allowed_roles=allowed_roles,
+                           can_change_role=(my_role == ROLE_HRMO))
 
 
 @accounts.route("/admin/users/<int:user_id>/toggle", methods=["POST"])
@@ -69,6 +94,10 @@ def toggle_user(user_id):
     if not u:
         conn.close()
         return "User not found", 404
+    if u["role"] not in _role_scope_for(session.get("role")):
+        conn.close()
+        flash("You can only manage accounts on your own team.")
+        return redirect(url_for("accounts.users"))
     if u["id"] == session.get("user_id"):
         flash("You cannot deactivate your own account.")
     elif u["is_active"] and u["role"] == ROLE_HRMO and _active_hrmo_count(conn, excluding_id=u["id"]) == 0:
@@ -88,9 +117,14 @@ def set_role(user_id):
     role = request.form.get("role", "")
     conn = database.get_db()
     u = conn.execute("SELECT * FROM admin_users WHERE id = ?", (user_id,)).fetchone()
+    scope = _role_scope_for(session.get("role"))
     if not u or role not in ROLES:
         conn.close()
         flash("Invalid request.")
+        return redirect(url_for("accounts.users"))
+    if u["role"] not in scope or role not in scope:
+        conn.close()
+        flash("You can only manage accounts on your own team.")
         return redirect(url_for("accounts.users"))
     if u["id"] == session.get("user_id"):
         flash("You cannot change your own role.")
@@ -112,6 +146,10 @@ def reset_password(user_id):
     if not u:
         conn.close()
         return "User not found", 404
+    if u["role"] not in _role_scope_for(session.get("role")):
+        conn.close()
+        flash("You can only manage accounts on your own team.")
+        return redirect(url_for("accounts.users"))
     temp = _temp_password()
     conn.execute(
         "UPDATE admin_users SET password = ?, must_change_password = 1, password_changed_at = ? WHERE id = ?",

@@ -17,7 +17,7 @@
 {% block content %}
 <div class="page-header">
     <h1>User Accounts</h1>
-    <p>HRMO Administrators manage who can sign in and what they can do.</p>
+    <p>{% if can_change_role %}Manage who can sign in and what they can do, across both recruitment teams.{% else %}Manage who can sign in on your own recruitment team.{% endif %}</p>
 </div>
 
 <div class="card">
@@ -26,9 +26,17 @@
         <div><label style="margin-top:6px;">Username</label><input name="username" required placeholder="e.g. jdelacruz"></div>
         <div><label style="margin-top:6px;">Full Name</label><input name="full_name" required placeholder="Juan Dela Cruz"></div>
         <div><label style="margin-top:6px;">Role</label>
+            {% if allowed_roles|length > 1 %}
             <select name="role">
-                {% for key, label in ROLES.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
-            </select></div>
+                {% for key in allowed_roles %}<option value="{{ key }}">{{ ROLES[key] }}</option>{% endfor %}
+            </select>
+            {% else %}
+            {% for key in allowed_roles %}
+            <input type="hidden" name="role" value="{{ key }}">
+            <input type="text" value="{{ ROLES[key] }}" disabled>
+            {% endfor %}
+            {% endif %}
+        </div>
         <button type="submit" class="btn btn-gold" style="padding:11px 18px;">Create</button>
     </form>
     <p style="font-size:12px; color:#888; margin-top:10px;">A temporary password is generated and shown once. The user must change it at first sign-in.</p>
@@ -44,12 +52,14 @@
             <td>
                 {% if u.id == session.get('user_id') %}
                     {{ ROLES.get(u.role, u.role) }} <span class="badge badge-gold">You</span>
-                {% else %}
+                {% elif can_change_role %}
                 <form method="POST" action="/admin/users/{{ u.id }}/role">
                     <select name="role" onchange="this.form.submit()">
                         {% for key, label in ROLES.items() %}<option value="{{ key }}" {% if u.role == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
                     </select>
                 </form>
+                {% else %}
+                    {{ ROLES.get(u.role, u.role) }}
                 {% endif %}
             </td>
             <td>{% if u.is_active %}<span class="badge badge-success">Active</span>{% else %}<span class="badge badge-danger">Disabled</span>{% endif %}</td>
