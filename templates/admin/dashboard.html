@@ -4,11 +4,9 @@
 
 {% block navbar %}
 {% from '_header.html' import site_header with context %}
-{% set nav_links = [('/admin', 'Dashboard'), ('/admin/job/new', '+ New Job'), ('/admin/users', 'Users')] %}
-{% if session.get('role') == 'hrmo' %}
-{% set nav_links = nav_links + [('/admin/site-content', 'Homepage Text')] %}
-{% endif %}
-{% set nav_links = nav_links + [('/admin/logout', 'Logout')] %}
+{# Users, Audit Log and Google Drive are added automatically by site_header() itself (for
+   every admin role) right before Logout — don't list '/admin/users' here too, or it duplicates. #}
+{% set nav_links = [('/admin', 'Dashboard'), ('/admin/job/new', '+ New Job'), ('/admin/site-content', 'Homepage Text'), ('/admin/logout', 'Logout')] %}
 {{ site_header(nav_links) }}
 {% endblock %}
 
