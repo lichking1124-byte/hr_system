@@ -145,10 +145,8 @@
     </span>
     {% if drive_ready %}
     <span class="dest-note">Folder: <strong>{{ drive_folder.name }}</strong>. You will be asked to sign in to Google when you save.</span>
-    {% elif session.get('role') == 'hrmo' %}
-    <span class="dest-note">Google Drive is not set up yet. <a href="/admin/drive">Set it up</a></span>
     {% else %}
-    <span class="dest-note">Google Drive is not set up yet. Ask the HRMO administrator.</span>
+    <span class="dest-note">Google Drive is not set up yet. <a href="/admin/drive">Set it up</a></span>
     {% endif %}
 </div>
 
@@ -164,7 +162,6 @@
 </div>
 
 <div style="display:flex; gap:10px; margin-bottom:20px; flex-wrap:wrap;">
-    {% if session.get('role') == 'hrmo' %}
     <a href="/admin/job/{{ job.id }}/screen" class="btn btn-primary">
         🤖 Screen Unscreened Applicants
     </a>
@@ -172,7 +169,6 @@
        onclick="return confirm('Re-screen ALL applicants for this job? This will overwrite existing results.');">
         🔄 Re-screen All
     </a>
-    {% endif %}
     <a href="/admin/job/{{ job.id }}/download/applicants" data-download data-kind="excel" data-position="1" data-filename="applicants_{{ job.title|replace(' ', '_') }}.xlsx" class="btn btn-gold"
        title="Excel list of every applicant for this position, including those not screened yet">
         📋 Generate List of All Applicants
@@ -295,7 +291,7 @@
                    data-manifest="/admin/job/{{ job.id }}/drive-manifest?applicant={{ a.id }}" class="btn btn-success btn-sm">
                     📥 Docs
                 </a>
-                {% if a.is_screened and session.get('role') == 'hrmo' %}
+                {% if a.is_screened %}
                 <a href="/admin/job/{{ job.id }}/applicant/{{ a.id }}/rescreen"
                    class="btn btn-warning btn-sm">
                     🔄 Re-screen
