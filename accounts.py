@@ -5,7 +5,7 @@ import secrets
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session
 
 import database
-from auth import ROLES, ROLE_HRMO, ROLE_FULLTIME, ROLE_PARTTIME, log_action, utcnow
+from auth import ROLES, ROLE_HRMO, ROLE_FULLTIME, ROLE_PARTTIME, employment_status_for_role, log_action, utcnow
 from passwords import hash_password, verify_password, password_problem
 
 accounts = Blueprint("accounts", __name__)
@@ -194,17 +194,40 @@ def account():
 
 @accounts.route("/admin/audit")
 def audit():
+    """The Super Admin sees every entry. A Recruitment Head sees only entries about their own
+    team: jobs and applicants of their own employment type, account actions on their own
+    team's users, and anything they personally did (so their own logins etc. always show)."""
     q = request.args.get("q", "").strip().lower()
-    conn = database.get_db()
+    my_role = session.get("role")
+    my_type = employment_status_for_role(my_role)
+
+    # Resolves a 'job' target to its own employment_status, an 'applicant' target to its job's
+    # employment_status, and a 'user' target to that account's role — so one team-scope check
+    # covers job postings, applicants, and account-management entries alike.
+    joins = (
+        " FROM audit_log a"
+        " LEFT JOIN job_postings jp ON a.target_type = 'job' AND CAST(jp.id AS TEXT) = a.target_id"
+        " LEFT JOIN applicants ap ON a.target_type = 'applicant' AND CAST(ap.id AS TEXT) = a.target_id"
+        " LEFT JOIN job_postings jp2 ON ap.job_id = jp2.id"
+        " LEFT JOIN admin_users u ON a.target_type = 'user' AND u.username = a.target_id"
+    )
+    where_parts, params = [], []
+    if my_type is not None:
+        where_parts.append(
+            "(LOWER(COALESCE(a.username,'')) = LOWER(?) OR jp.employment_status = ? "
+            "OR jp2.employment_status = ? OR u.role = ?)"
+        )
+        params += [session.get("admin", ""), my_type, my_type, my_role]
     if q:
         like = f"%{q}%"
-        rows = conn.execute(
-            "SELECT * FROM audit_log WHERE LOWER(COALESCE(username,'')) LIKE ? OR LOWER(action) LIKE ? "
-            "OR LOWER(COALESCE(details,'')) LIKE ? OR LOWER(COALESCE(target_id,'')) LIKE ? "
-            "ORDER BY id DESC LIMIT 300",
-            (like, like, like, like),
-        ).fetchall()
-    else:
-        rows = conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT 300").fetchall()
+        where_parts.append(
+            "(LOWER(COALESCE(a.username,'')) LIKE ? OR LOWER(a.action) LIKE ? "
+            "OR LOWER(COALESCE(a.details,'')) LIKE ? OR LOWER(COALESCE(a.target_id,'')) LIKE ?)"
+        )
+        params += [like, like, like, like]
+    where_sql = (" WHERE " + " AND ".join(where_parts)) if where_parts else ""
+
+    conn = database.get_db()
+    rows = conn.execute(f"SELECT a.* {joins}{where_sql} ORDER BY a.id DESC LIMIT 300", tuple(params)).fetchall()
     conn.close()
     return render_template("admin/audit.html", rows=rows, q=q)

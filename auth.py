@@ -43,14 +43,12 @@ def can_access_job(role, job_employment_status):
     return job_employment_status == limit
 
 
-# Endpoints reserved for the Super Admin: office-wide settings that aren't scoped to one
-# recruitment team. Both head roles can reach every other /admin endpoint — the data they see
-# within those endpoints is filtered by employment_status (via can_access_job and the
-# per-route queries), not by blocking the endpoint outright.
-HRMO_ONLY_ENDPOINTS = {
-    "admin_site_content",
-    "accounts.audit",
-}
+# Endpoints reserved for the Super Admin. Deliberately kept tiny: both head roles can reach
+# every other /admin endpoint — the data they see within those endpoints is filtered by
+# employment_status (via can_access_job and per-route/per-query scoping), not by blocking the
+# endpoint outright. Homepage Text and Audit Log are open to heads too (scoped inside their own
+# routes/templates); only account creation stays fully separate per role in accounts.py.
+HRMO_ONLY_ENDPOINTS = set()
 
 # Reachable while a forced password change is pending
 PASSWORD_CHANGE_ALLOWED = {"accounts.account", "admin_logout", "static"}
