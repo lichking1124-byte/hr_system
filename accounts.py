@@ -112,6 +112,35 @@ def toggle_user(user_id):
     return redirect(url_for("accounts.users"))
 
 
+@accounts.route("/admin/users/<int:user_id>/delete", methods=["POST"])
+def delete_user(user_id):
+    """Permanently removes an account. Unlike deactivating, this cannot be undone — there is
+    no restore. Scoped the same way as every other account action: the Super Admin can delete
+    any account, a Recruitment Head only one on their own team, and nobody can delete
+    themselves or the last active HRMO Administrator."""
+    conn = database.get_db()
+    u = conn.execute("SELECT * FROM admin_users WHERE id = ?", (user_id,)).fetchone()
+    if not u:
+        conn.close()
+        return "User not found", 404
+    if u["role"] not in _role_scope_for(session.get("role")):
+        conn.close()
+        flash("You can only manage accounts on your own team.")
+        return redirect(url_for("accounts.users"))
+    if u["id"] == session.get("user_id"):
+        flash("You cannot delete your own account.")
+    elif u["is_active"] and u["role"] == ROLE_HRMO and _active_hrmo_count(conn, excluding_id=u["id"]) == 0:
+        flash("At least one active HRMO Administrator is required.")
+    else:
+        username = u["username"]
+        conn.execute("DELETE FROM admin_users WHERE id = ?", (user_id,))
+        conn.commit()
+        log_action("user.delete", "user", username, f"role={u['role']}")
+        flash(f"{username}'s account was permanently deleted.")
+    conn.close()
+    return redirect(url_for("accounts.users"))
+
+
 @accounts.route("/admin/users/<int:user_id>/role", methods=["POST"])
 def set_role(user_id):
     role = request.form.get("role", "")
