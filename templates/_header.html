@@ -4,7 +4,11 @@
 {% macro site_header(links) %}
 {% set in_admin = request.path.startswith('/admin') and request.path != '/admin/login' and session.get('admin') %}
 {% set role = session.get('role') %}
-{% set hrmo_only_links = ['/admin/job/new'] %}
+{% set role_labels = {'hrmo': 'Super Admin', 'hr_fulltime': 'Full-Time Head', 'hr_parttime': 'Part-Time Head'} %}
+{# No nav links are Super-Admin-only anymore: both Recruitment Head roles can create jobs,
+   manage their own team's users, and see Audit Log / Google Drive (each scoped to their own
+   team by the pages themselves). This list is kept for any future admin-only link. #}
+{% set hrmo_only_links = [] %}
 <div class="topbar">
     <span>Republic of the Philippines</span>
     <span class="topbar-mid">Official BulSU Human Resources Portal</span>
@@ -20,7 +24,7 @@
     </a>
     <nav class="nav-links">
         {% for href, label in links %}
-        {% if href == '/admin/logout' and in_admin and role == 'hrmo' %}
+        {% if href == '/admin/logout' and in_admin %}
         <a href="/admin/users" class="{% if request.path == '/admin/users' %}active{% endif %}">Users</a>
         <a href="/admin/audit" class="{% if request.path == '/admin/audit' %}active{% endif %}">Audit Log</a>
         <a href="/admin/drive" class="{% if request.path == '/admin/drive' %}active{% endif %}">Google Drive</a>
@@ -31,7 +35,7 @@
         {% endfor %}
         {% if in_admin %}
         <a href="/admin/account" class="nav-outline {% if request.path == '/admin/account' %}active{% endif %}" title="My account">
-            👤 {{ session.get('admin') }} · {{ 'HRMO' if role == 'hrmo' else 'HRMPSB' }}
+            👤 {{ session.get('admin') }} · {{ role_labels.get(role, role) }}
         </a>
         {% endif %}
     </nav>
