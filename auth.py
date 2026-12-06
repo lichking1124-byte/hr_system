@@ -9,20 +9,28 @@ import database
 
 # ── Roles ───────────────────────────────────────────────────────────────
 ROLE_HRMO = "hrmo"            # HRMO Administrator / Super Admin: full access, both teams
-ROLE_FULLTIME = "hr_fulltime"  # Full-Time Recruitment Head: manages Regular postings only
-ROLE_PARTTIME = "hr_parttime"  # Part-Time Recruitment Head: manages Non-Regular postings only
+ROLE_FULLTIME = "hr_fulltime"                # Full-Time Recruitment Head: manages Regular postings
+ROLE_PARTTIME = "hr_parttime"                # Part-Time Recruitment Head: manages Non-Regular postings
+ROLE_FULLTIME_MEMBER = "hr_fulltime_member"  # Full-Time Team Member: same access as their Head
+ROLE_PARTTIME_MEMBER = "hr_parttime_member"  # Part-Time Team Member: same access as their Head
 ROLES = {
     ROLE_HRMO: "HRMO Administrator (Super Admin)",
     ROLE_FULLTIME: "Full-Time Recruitment Head",
+    ROLE_FULLTIME_MEMBER: "Full-Time Team Member",
     ROLE_PARTTIME: "Part-Time Recruitment Head",
+    ROLE_PARTTIME_MEMBER: "Part-Time Team Member",
 }
 
-# Which job_postings.employment_status value each head role is limited to. hrmo isn't in this
-# map at all, which is what employment_status_for_role() and can_access_job() treat as
-# "no restriction" (Super Admin sees both teams).
+# Which job_postings.employment_status value each role is limited to. A team's Member has the
+# exact same value as their Head — same job/applicant/screening/Drive/Audit access — the only
+# difference between Head and Member is account-management scope (see _role_scope_for in
+# accounts.py). hrmo isn't in this map at all, which is what employment_status_for_role() and
+# can_access_job() treat as "no restriction" (Super Admin sees both teams).
 ROLE_EMPLOYMENT_STATUS = {
     ROLE_FULLTIME: "regular",
+    ROLE_FULLTIME_MEMBER: "regular",
     ROLE_PARTTIME: "non_regular",
+    ROLE_PARTTIME_MEMBER: "non_regular",
 }
 
 

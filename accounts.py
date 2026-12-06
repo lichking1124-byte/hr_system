@@ -5,7 +5,8 @@ import secrets
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session
 
 import database
-from auth import ROLES, ROLE_HRMO, ROLE_FULLTIME, ROLE_PARTTIME, employment_status_for_role, log_action, utcnow
+from auth import (ROLES, ROLE_HRMO, ROLE_FULLTIME, ROLE_PARTTIME, ROLE_FULLTIME_MEMBER,
+                  ROLE_PARTTIME_MEMBER, employment_status_for_role, log_action, utcnow)
 from passwords import hash_password, verify_password, password_problem
 
 accounts = Blueprint("accounts", __name__)
@@ -14,13 +15,27 @@ USERNAME_RE = re.compile(r"^[a-z0-9._-]{3,30}$")
 
 
 def _role_scope_for(session_role):
-    """Which roles the current session may create accounts for, or manage existing accounts
-    of. The Super Admin manages every role; a Recruitment Head manages only their own team —
-    they can't see, create, or touch accounts on the other team or a Super Admin account."""
+    """Which roles the current session may create accounts for, or manage (toggle, reset
+    password, delete, change role of) existing accounts of.
+    - Super Admin: every role.
+    - A team's Head: their own Head role AND their team's Member role — so a Head can create
+      and manage Members (and, if there's ever more than one, fellow Heads) on their own team.
+    - A team's Member: only that team's Member role — a Member can manage fellow Members, but
+      can never see, touch, or tamper with the Head's account, the other team, or the Super
+      Admin, even by guessing a user ID in the URL.
+    Job/applicant/screening/Drive/Audit access is separate from this — see
+    employment_status_for_role() in auth.py, which gives a Member the exact same team access as
+    their Head. This function only governs ACCOUNT management."""
     if session_role == ROLE_HRMO:
         return set(ROLES.keys())
-    if session_role in (ROLE_FULLTIME, ROLE_PARTTIME):
-        return {session_role}
+    if session_role == ROLE_FULLTIME:
+        return {ROLE_FULLTIME, ROLE_FULLTIME_MEMBER}
+    if session_role == ROLE_PARTTIME:
+        return {ROLE_PARTTIME, ROLE_PARTTIME_MEMBER}
+    if session_role == ROLE_FULLTIME_MEMBER:
+        return {ROLE_FULLTIME_MEMBER}
+    if session_role == ROLE_PARTTIME_MEMBER:
+        return {ROLE_PARTTIME_MEMBER}
     return set()
 
 

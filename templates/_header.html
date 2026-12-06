@@ -4,7 +4,7 @@
 {% macro site_header(links) %}
 {% set in_admin = request.path.startswith('/admin') and request.path != '/admin/login' and session.get('admin') %}
 {% set role = session.get('role') %}
-{% set role_labels = {'hrmo': 'Super Admin', 'hr_fulltime': 'Full-Time Head', 'hr_parttime': 'Part-Time Head'} %}
+{% set role_labels = {'hrmo': 'Super Admin', 'hr_fulltime': 'Full-Time Head', 'hr_parttime': 'Part-Time Head', 'hr_fulltime_member': 'Full-Time Member', 'hr_parttime_member': 'Part-Time Member'} %}
 {# No nav links are Super-Admin-only anymore: both Recruitment Head roles can create jobs,
    manage their own team's users, and see Audit Log / Google Drive (each scoped to their own
    team by the pages themselves). This list is kept for any future admin-only link. #}
