@@ -894,6 +894,18 @@ def admin_restore_job(job_id):
     flash('Job posting restored.')
     return redirect(url_for('admin_home'))
 
+APPLICANTS_PAGE_SIZE = 50
+# Each tab's filter condition as raw SQL (None means "no filter — every applicant").
+# is_screened = 0 (not NULL-checked) matches the exact convention already used by admin_screen.
+STATUS_FILTERS = {
+    'all': None,
+    'qualified': "is_screened = 1 AND screening_result = 'qualified'",
+    'under_review': "is_screened = 1 AND screening_result = 'under_review'",
+    'unqualified': "is_screened = 1 AND screening_result = 'unqualified'",
+    'unscreened': "is_screened = 0",
+}
+
+
 @app.route('/admin/job/<int:job_id>/applicants')
 def admin_applicants(job_id):
     if 'admin' not in session:
@@ -907,11 +919,35 @@ def admin_applicants(job_id):
     if not can_access_job(session.get('role'), job['employment_status']):
         conn.close()
         return _forbidden_job_page()
+
+    status = request.args.get('status', 'all')
+    if status not in STATUS_FILTERS:
+        status = 'all'
+    page = max(1, request.args.get('page', 1, type=int) or 1)
+
+    # Counts for every tab come from their own COUNT query, independent of which page is being
+    # viewed — so the tab labels always show the TRUE total even at 1000+ applicants, instead of
+    # only counting whatever happens to be loaded on the current page.
+    counts = {}
+    for key, cond in STATUS_FILTERS.items():
+        where = 'job_id = ?' if cond is None else f'job_id = ? AND {cond}'
+        counts[key] = conn.execute(f'SELECT COUNT(*) AS n FROM applicants WHERE {where}', (job_id,)).fetchone()['n']
+
+    total = counts[status]
+    total_pages = max(1, (total + APPLICANTS_PAGE_SIZE - 1) // APPLICANTS_PAGE_SIZE)
+    page = min(page, total_pages)
+    offset = (page - 1) * APPLICANTS_PAGE_SIZE
+
+    cond = STATUS_FILTERS[status]
+    where = 'job_id = ?' if cond is None else f'job_id = ? AND {cond}'
     applicants = conn.execute(
-        'SELECT * FROM applicants WHERE job_id = ? ORDER BY applied_at DESC', (job_id,)
+        f'SELECT * FROM applicants WHERE {where} ORDER BY applied_at DESC LIMIT ? OFFSET ?',
+        (job_id, APPLICANTS_PAGE_SIZE, offset)
     ).fetchall()
 
-    # Which applicants look like the same person as someone else (information for HR only)
+    # Which applicants ON THIS PAGE look like the same person as someone else (info for HR
+    # only). Scoped to the current page's applicants, not the whole job, so this stays cheap
+    # regardless of how large the job's total applicant count grows.
     related_map = {}
     if applicants:
         people = PeopleIndex(_all_applications(conn))
@@ -928,7 +964,9 @@ def admin_applicants(job_id):
     return render_template('admin/applicants.html', job=job, applicants=applicants, related_map=related_map,
                            drive_ready=bool(google_client_id() and drive['id']), drive_folder=drive,
                            google_client_id=google_client_id(),
-                           position_folder=_position_folder_name(dict(job)))
+                           position_folder=_position_folder_name(dict(job)),
+                           status=status, counts=counts, page=page, total_pages=total_pages,
+                           page_size=APPLICANTS_PAGE_SIZE, total=total)
 
 def _forbidden_job_page():
     """For a page the viewer would normally land on — send them back to the dashboard with an
@@ -1337,6 +1375,56 @@ def build_job_specs(job):
         'required_documents': json.loads(job['required_documents']) if job['required_documents'] else [],
         'custom_qualifications': load_custom_qualifications(job)
     }
+
+SCREEN_BATCH_SIZE = 20   # applicants processed per request — keeps each call well under the
+                         # host's execution time limit, however large the backlog is
+
+
+@app.route('/admin/job/<int:job_id>/screen-batch')
+def admin_screen_batch(job_id):
+    """Screens (mode=screen, unscreened only) or re-screens (mode=rescreen, everyone) ONE BATCH
+    of applicants and returns JSON. The Applicants page calls this repeatedly — showing live
+    progress — instead of one single request trying to process everyone at once, which could
+    time out once a job has a large backlog (hundreds to 1000+ applicants).
+
+    mode=screen needs no offset: each screened applicant drops out of the is_screened=0 filter,
+    so the next call naturally picks up the next still-unscreened batch. mode=rescreen doesn't
+    shrink that way, so the caller must pass an increasing offset each call."""
+    if 'admin' not in session:
+        return jsonify(ok=False, error='Please log in again.'), 401
+
+    conn = get_db()
+    job = conn.execute('SELECT * FROM job_postings WHERE id = ?', (job_id,)).fetchone()
+    if not job:
+        conn.close()
+        return jsonify(ok=False, error='Job not found.'), 404
+    if not can_access_job(session.get('role'), job['employment_status']):
+        conn.close()
+        return jsonify(ok=False, error='That job posting belongs to the other recruitment team.'), 403
+
+    mode = request.args.get('mode', 'screen')
+    if mode == 'rescreen':
+        where, offset = 'job_id = ?', max(0, request.args.get('offset', 0, type=int) or 0)
+    else:
+        mode, where, offset = 'screen', 'job_id = ? AND is_screened = 0', 0
+
+    total = conn.execute(f'SELECT COUNT(*) AS n FROM applicants WHERE {where}', (job_id,)).fetchone()['n']
+    batch = conn.execute(
+        f'SELECT * FROM applicants WHERE {where} ORDER BY id LIMIT ? OFFSET ?',
+        (job_id, SCREEN_BATCH_SIZE, offset)
+    ).fetchall()
+
+    job_specs = build_job_specs(job)
+    failed, no_ai = screen_many(conn, batch, job_specs)
+    conn.close()
+
+    if batch:
+        log_action('screening.rescreen_batch' if mode == 'rescreen' else 'screening.run_batch',
+                   'job', job_id, f'{len(batch)} applicant(s), {failed} failed, {no_ai} without AI')
+
+    return jsonify(ok=True, processed=len(batch), total=total, failed=failed, no_ai=no_ai,
+                   next_offset=offset + len(batch))
+
 
 @app.route('/admin/job/<int:job_id>/screen')
 def admin_screen(job_id):

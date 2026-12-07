@@ -162,13 +162,12 @@
 </div>
 
 <div style="display:flex; gap:10px; margin-bottom:20px; flex-wrap:wrap;">
-    <a href="/admin/job/{{ job.id }}/screen" class="btn btn-primary">
+    <button type="button" id="screen-btn" class="btn btn-primary" data-mode="screen">
         🤖 Screen Unscreened Applicants
-    </a>
-    <a href="/admin/job/{{ job.id }}/rescreen-all" class="btn btn-warning"
-       onclick="return confirm('Re-screen ALL applicants for this job? This will overwrite existing results.');">
+    </button>
+    <button type="button" id="rescreen-btn" class="btn btn-warning" data-mode="rescreen">
         🔄 Re-screen All
-    </a>
+    </button>
     <a href="/admin/job/{{ job.id }}/download/applicants" data-download data-kind="excel" data-position="1" data-filename="applicants_{{ job.title|replace(' ', '_') }}.xlsx" class="btn btn-gold"
        title="Excel list of every applicant for this position, including those not screened yet">
         📋 Generate List of All Applicants
@@ -191,20 +190,24 @@
     </a>
 </div>
 
-{# Sort every applicant once. "Screened" matters: an applicant who replaced a document is sent back to
-   "not screened" but still carries the old result, so the result is only trusted when is_screened is set. #}
-{% set screened = applicants|selectattr('is_screened')|list %}
-{% set qualified = screened|selectattr('screening_result','equalto','qualified')|list %}
-{% set under_review = screened|selectattr('screening_result','equalto','under_review')|list %}
-{% set disqualified = screened|selectattr('screening_result','equalto','unqualified')|list %}
-{% set unscreened = applicants|rejectattr('is_screened')|list %}
+<div id="screen-progress" hidden style="margin:-10px 0 20px; padding:14px 18px; background:#fff8e1; border:1px solid #e5d99e; border-radius:7px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:14px; margin-bottom:8px;">
+        <strong id="screen-progress-label" style="color:#725b29; font-size:14px;">Screening…</strong>
+        <span id="screen-progress-count" style="font-size:13px; color:#8a7250;"></span>
+    </div>
+    <div style="background:#eee0b8; border-radius:99px; height:8px; overflow:hidden;">
+        <div id="screen-progress-bar" style="background:#c9a227; height:100%; width:0%; transition:width 0.2s;"></div>
+    </div>
+</div>
 
+{# Each tab is a real link now (?status=...), filtered and counted server-side, so this page
+   stays fast and the counts stay accurate no matter how many applicants this job has. #}
 <div class="tabs" role="tablist">
-    <a href="#all" class="tab active" data-tab="all">ALL <span class="n">{{ applicants|length }}</span></a>
-    <a href="#qualified" class="tab" data-tab="qualified">QUALIFIED <span class="n">{{ qualified|length }}</span></a>
-    <a href="#under_review" class="tab" data-tab="under_review">UNDER REVIEW <span class="n">{{ under_review|length }}</span></a>
-    <a href="#unqualified" class="tab" data-tab="unqualified">DISQUALIFIED <span class="n">{{ disqualified|length }}</span></a>
-    <a href="#unscreened" class="tab" data-tab="unscreened">UNSCREENED <span class="n">{{ unscreened|length }}</span></a>
+    <a href="?status=all" class="tab {{ 'active' if status == 'all' }}">ALL <span class="n">{{ counts.all }}</span></a>
+    <a href="?status=qualified" class="tab {{ 'active' if status == 'qualified' }}">QUALIFIED <span class="n">{{ counts.qualified }}</span></a>
+    <a href="?status=under_review" class="tab {{ 'active' if status == 'under_review' }}">UNDER REVIEW <span class="n">{{ counts.under_review }}</span></a>
+    <a href="?status=unqualified" class="tab {{ 'active' if status == 'unqualified' }}">DISQUALIFIED <span class="n">{{ counts.unqualified }}</span></a>
+    <a href="?status=unscreened" class="tab {{ 'active' if status == 'unscreened' }}">UNSCREENED <span class="n">{{ counts.unscreened }}</span></a>
 </div>
 
 {% macro card(a) %}
@@ -312,58 +315,92 @@
 </div>
 {% endmacro %}
 
-{% macro group(tab, title, hint, items) %}
-<section class="tab-section{{ '' if items else ' empty' }}" data-tab="{{ tab }}">
-    <h2 class="group-head">{{ title }} <span>({{ items|length }})</span></h2>
-    <div class="group-hint">{{ hint }}</div>
-    {% for a in items %}{{ card(a) }}{% else %}<div class="tab-empty">No applicants in this group.</div>{% endfor %}
-</section>
-{% endmacro %}
-
 {% if applicants %}
-    {{ group('qualified', '✅ Qualified', 'Every requirement was verified from readable documents.', qualified) }}
-    {{ group('under_review', '🔎 Under review', 'The system could not clearly confirm everything, for example a scan, a photo, a file in the wrong slot, or a requirement that is not mandatory. HR should check the documents.', under_review) }}
-    {{ group('unqualified', '❌ Disqualified', 'The documents were readable, but a mandatory requirement was not verified.', disqualified) }}
-    {{ group('unscreened', '⏳ Not screened yet', 'Click Screen above to check these applicants. This also includes applicants who replaced a document and need a new check.', unscreened) }}
+    {% for a in applicants %}{{ card(a) }}{% endfor %}
+
+    {% if total_pages > 1 %}
+    <div class="pager" style="display:flex; justify-content:center; align-items:center; gap:16px; margin:28px 0 10px;">
+        {% if page > 1 %}
+        <a href="?status={{ status }}&page={{ page - 1 }}" class="btn btn-primary btn-sm">← Previous</a>
+        {% endif %}
+        <span style="color:#777; font-size:14px;">
+            Page {{ page }} of {{ total_pages }} · {{ total }} applicant{{ 's' if total != 1 }}
+        </span>
+        {% if page < total_pages %}
+        <a href="?status={{ status }}&page={{ page + 1 }}" class="btn btn-primary btn-sm">Next →</a>
+        {% endif %}
+    </div>
+    {% endif %}
 {% else %}
     <div class="card" style="text-align:center; color:#aaa; padding:50px;">
-        No applicants yet for this position.
+        {% if status == 'all' %}No applicants yet for this position.{% else %}No applicants in this view.{% endif %}
     </div>
 {% endif %}
 
 <script src="/static/drive_save.js"></script>
 <script>
+/* ── batched screening: processes applicants a small group at a time instead of one huge
+   request, so a large backlog (hundreds to 1000+) can never time out mid-run ── */
 (function () {
-    var key = 'applicantsTab:{{ job.id }}';
-    var valid = ['all', 'qualified', 'under_review', 'unqualified', 'unscreened'];
-    var tabs = document.querySelectorAll('.tab');
-    var sections = document.querySelectorAll('.tab-section');
-    if (!tabs.length) { return; }
+    var screenBtn = document.getElementById('screen-btn');
+    var rescreenBtn = document.getElementById('rescreen-btn');
+    var progress = document.getElementById('screen-progress');
+    var label = document.getElementById('screen-progress-label');
+    var countEl = document.getElementById('screen-progress-count');
+    var bar = document.getElementById('screen-progress-bar');
+    if (!screenBtn || !rescreenBtn) { return; }
 
-    function show(name) {
-        if (valid.indexOf(name) < 0) { name = 'all'; }
-        for (var i = 0; i < tabs.length; i++) {
-            tabs[i].classList.toggle('active', tabs[i].getAttribute('data-tab') === name);
-        }
-        for (var j = 0; j < sections.length; j++) {
-            var s = sections[j];
-            var empty = s.classList.contains('empty');
-            if (name === 'all') { s.style.display = empty ? 'none' : ''; }
-            else { s.style.display = (s.getAttribute('data-tab') === name) ? '' : 'none'; }
-        }
-        try { sessionStorage.setItem(key, name); } catch (e) {}
+    function setBusy(busy) {
+        screenBtn.disabled = busy;
+        rescreenBtn.disabled = busy;
     }
 
-    for (var k = 0; k < tabs.length; k++) {
-        tabs[k].addEventListener('click', function (e) {
-            e.preventDefault();
-            show(this.getAttribute('data-tab'));
-        });
+    async function runBatches(mode) {
+        progress.hidden = false;
+        label.textContent = mode === 'rescreen' ? 'Re-screening…' : 'Screening…';
+        bar.style.width = '0%';
+        countEl.textContent = '';
+        setBusy(true);
+
+        var processed = 0, totalFailed = 0, totalNoAi = 0, offset = 0, total = null;
+        try {
+            while (true) {
+                var url = '/admin/job/{{ job.id }}/screen-batch?mode=' + mode + '&offset=' + offset;
+                var resp = await fetch(url, { credentials: 'same-origin' });
+                var data = await resp.json();
+                if (!data.ok) { throw new Error(data.error || 'Something went wrong.'); }
+
+                processed += data.processed;
+                totalFailed += data.failed;
+                totalNoAi += data.no_ai;
+                offset = data.next_offset;
+                total = data.total;
+
+                var pct = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 100;
+                bar.style.width = pct + '%';
+                countEl.textContent = processed + ' of ' + total + ' processed';
+
+                if (data.processed === 0) { break; }   // nothing left to do
+            }
+            label.textContent = 'Done!';
+            var msg = 'Finished: ' + processed + ' applicant(s) processed.';
+            if (totalFailed) { msg += ' ' + totalFailed + ' could not be screened — try them again individually.'; }
+            if (totalNoAi) { msg += ' ' + totalNoAi + ' got the plain checklist only (AI was unavailable or timed out for them) — click Re-screen on them to add it.'; }
+            countEl.textContent = msg;
+        } catch (err) {
+            label.textContent = 'Stopped due to an error.';
+            countEl.textContent = (err && err.message) || 'Please try again.';
+        } finally {
+            setBusy(false);
+            setTimeout(function () { window.location.reload(); }, 1800);
+        }
     }
 
-    var start = (location.hash || '').replace('#', '');
-    if (!start) { try { start = sessionStorage.getItem(key) || 'all'; } catch (e) { start = 'all'; } }
-    show(start);
+    screenBtn.addEventListener('click', function () { runBatches('screen'); });
+    rescreenBtn.addEventListener('click', function () {
+        if (!confirm('Re-screen ALL applicants for this job? This will overwrite existing results.')) { return; }
+        runBatches('rescreen');
+    });
 })();
 
 /* ── where downloads go: this computer or Google Drive ── */
